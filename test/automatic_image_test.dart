@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:layergram/core/crypto/v3/application_payload_v3.dart';
 import 'package:layergram/core/images/full_image.dart';
 import 'package:layergram/core/images/image_analysis.dart';
 import 'package:layergram/core/images/image_attachment.dart';
@@ -19,6 +20,25 @@ void main() {
   }
   page.textData = {'author': 'private'};
   final scan = img.encodePng(page);
+  test('AP3 hides the attachment key and rejects flag mismatches', () async {
+    final encrypted = await ImageAttachment.seal(scan);
+    for (final value in [encrypted.manifest, 'hello']) {
+      final payload = V3ApplicationPayload(
+          messageId: Uint8List(16)..[0] = 1,
+          senderIdentityDigest: Uint8List(48)..[0] = 2,
+          recipientIdentityDigest: Uint8List(48)..[0] = 3,
+          text: value,
+          timestampUnixSeconds: 1700000000);
+      final wire = V3ApplicationPayloadCodec.encode(payload);
+      final parsed = V3ApplicationPayloadCodec.decode(wire);
+      expect(parsed.text, value == 'hello' ? 'hello' : ImageManifest.label);
+      expect(
+          parsed.imageManifest, value == 'hello' ? null : encrypted.manifest);
+      wire[4] ^= 8;
+      expect(
+          () => V3ApplicationPayloadCodec.decode(wire), throwsFormatException);
+    }
+  });
   test('Automatic preserves text and removes metadata', () {
     final plan = ImageAnalysis.plan((bytes: scan, targets: 0, scan: false));
     expect(plan.kind, ImageKind.document);

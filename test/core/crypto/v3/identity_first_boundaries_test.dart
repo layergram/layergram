@@ -785,6 +785,7 @@ final class _BoundaryExportController extends HomeController {
     required RemoteIdentity recipient,
     required V3ChatCarrierMode carrierMode,
     required String text,
+    Uint8List? imageBody,
     String coverText = '',
     int? expireAfter,
     bool deleteAfterRead = false,
