@@ -217,7 +217,7 @@ No application account, release signing key, private repository, or generated
 native library is needed to build the open-source application.
 
 The committed dependency lock currently requires Dart 3.11.0 and Flutter
-3.38.4 or newer. Using Flutter 3.41.1 reproduces the toolchain used for release
+3.41.0 or newer. Using Flutter 3.41.1 reproduces the toolchain used for release
 verification and avoids resolving a different dependency graph.
 
 For iOS and macOS builds with Xcode 27, use Flutter 3.44.9. This includes
