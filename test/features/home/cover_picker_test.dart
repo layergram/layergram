@@ -6,6 +6,31 @@ import 'package:layergram/core/images/image_carrier.dart';
 import 'package:layergram/features/home/cover_picker.dart';
 
 void main() {
+  for (final original in [true, false]) {
+    testWidgets('automatic cover picker original=$original', (tester) async {
+      ({CoverSource source, CoverMode mode})? result;
+      await tester.pumpWidget(MaterialApp(
+          home: Builder(
+              builder: (ctx) => TextButton(
+                  onPressed: () async {
+                    result = await showCoverPicker(ctx,
+                        original: original, automatic: true);
+                  },
+                  child: const Text('choose')))));
+      await tester.tap(find.text('choose'));
+      await tester.pumpAndSettle();
+      expect(find.text('JPEG test'), findsNothing);
+      expect(
+          find.textContaining(original ? 'Full resolution' : 'Pages will keep'),
+          findsOneWidget);
+      await tester.ensureVisible(find.text('Lake'));
+      await tester.tap(find.text('Lake'));
+      await tester.pumpAndSettle();
+      expect(result?.source, CoverSource.lake);
+      if (original) expect(result?.mode, CoverMode.exact);
+    });
+  }
+
   for (final size in [const Size(360, 640), const Size(1200, 800)]) {
     testWidgets('cover selection and cancellation at $size', (tester) async {
       await tester.binding.setSurfaceSize(size);

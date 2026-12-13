@@ -1787,6 +1787,7 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
 
   /// Loads one v3 message body on demand from encrypted canonical AR3 state.
   Future<String?> loadProjectedPlaintext({
+    bool manifestOnly = false,
     required MessagesRepositoryCore messagesRepository,
     required String messageRecordId,
     required String? keyTag,
@@ -1802,7 +1803,8 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
         repositoryContextLease: repositoryContextLease,
       );
       try {
-        return await projector.loadPlaintext(messageRecordId);
+        return await projector.loadPlaintext(messageRecordId,
+            manifestOnly: manifestOnly);
       } finally {
         projector.close();
       }
@@ -2559,7 +2561,8 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
       try {
         final payload = V3ApplicationPayloadCodec.decode(plaintext);
         logicalMessageId = payload.stableMessageId;
-        image = ImageFormatV1.matches(payload.text);
+        image = (payload.imageManifest != null ||
+            ImageFormatV1.matches(payload.text));
         alsoSentIdentityOnly = payload.alsoSentIdentityOnly;
       } on FormatException {
         // Generic runtime sends need not contain an AP3 chat payload.

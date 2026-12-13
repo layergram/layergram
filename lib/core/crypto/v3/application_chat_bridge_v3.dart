@@ -20,6 +20,7 @@ import 'package:crypto/crypto.dart' as crypto;
 
 import '../stego_encoder.dart';
 import '../stego_decoder.dart';
+import '../../images/image_attachment.dart';
 import '../../images/image_format.dart';
 import '../../storage/messages_repository_core.dart';
 import '../fs_security_mode.dart';
@@ -2649,7 +2650,9 @@ final class V3ApplicationChatBridge {
           preFs: metadata,
         );
       }
-      if (envelope.image != ImageFormatV1.matches(payload.text)) {
+      if (envelope.image !=
+          (payload.imageManifest != null ||
+              ImageFormatV1.matches(payload.text))) {
         return V3ChatInboundResult(
             status: V3ChatInboundStatus.invalid, contact: contact.model);
       }
@@ -2915,9 +2918,84 @@ final class V3ApplicationChatBridge {
     }
   }
 
-  Future<String?> loadPlaintext(String messageRecordId) async {
+  Future<List<MessageRecord>> _imageRecords() {
+    final repository = _requireMessagesRepository();
+    final lease = _repositoryContextLease;
+    return lease == null
+        ? repository.getAllMessages()
+        : repository.getAllMessagesInContext(lease);
+  }
+
+  /// A corrupt first delivery can consume the v3 envelope before the detached
+  /// bytes arrive. A replay may repair only a matching, still-visible record.
+  Future<bool> storeImageBody(Uint8List body,
+      {required String contactId,
+      required bool outgoing,
+      required String? recordId}) async {
+    final digest = ImageAttachment.digest(body);
+    final records = await _imageRecords();
+    for (final m in records) {
+      if ((recordId != null && m.id != recordId) ||
+          m.imageDigest != digest ||
+          m.senderId != (outgoing ? localIdentityId : contactId) ||
+          m.recipientId != (outgoing ? contactId : localIdentityId) ||
+          m.direction != (outgoing ? 'outgoing' : 'incoming')) {
+        continue;
+      }
+      if (m.imageBody != null) return false;
+      final manifest = await _loadContent(m.id, true);
+      if (manifest == null) return false;
+      final plain = await ImageAttachment.open(manifest, body);
+      plain.fillRange(0, plain.length, 0);
+      return _requireMessagesRepository().attachImageBody(
+          id: m.id,
+          digest: digest,
+          encrypted: base64Encode(body),
+          lease: _repositoryContextLease);
+    }
+    return false;
+  }
+
+  Future<Uint8List?> openImageBody(String id, {bool forRetry = false}) async {
+    final records = await _imageRecords();
+    for (final m in records) {
+      if (m.id != id ||
+          m.imageBody == null ||
+          m.imageDigest == null ||
+          (m.expireAfter != null && m.expireAfter! < _nowUnixSeconds()) ||
+          (m.deleteAfterRead && m.readAt != null) ||
+          (forRetry && m.direction != 'outgoing')) {
+        continue;
+      }
+      final manifest = await _loadContent(id, true);
+      if (manifest == null) return null;
+      final body = base64Decode(m.imageBody!);
+      if (ImageAttachment.digest(body) != ImageManifest.digest(manifest)) {
+        return null;
+      }
+      if (forRetry) return body;
+      final plain = await ImageAttachment.open(manifest, body);
+      try {
+        if (await _loadContent(id, true) != manifest) {
+          throw StateError('Image no longer available');
+        }
+        return plain;
+      } catch (_) {
+        plain.fillRange(0, plain.length, 0);
+        rethrow;
+      }
+    }
+    return null;
+  }
+
+  Future<String?> loadPlaintext(String messageRecordId) =>
+      _loadContent(messageRecordId, false);
+
+  Future<String?> _loadContent(
+      String messageRecordId, bool manifestOnly) async {
     final repository = _requireMessagesRepository();
     final established = await _runtime.loadProjectedPlaintext(
+      manifestOnly: manifestOnly,
       messagesRepository: repository,
       messageRecordId: messageRecordId,
       keyTag: _keyTag,
@@ -2939,7 +3017,7 @@ final class V3ApplicationChatBridge {
                 presentation?.readAtUnixSeconds != null)) {
           return null;
         }
-        return record.text;
+        return manifestOnly ? record.preFsImageManifest : record.text;
       }
     }
     return null;
@@ -2965,6 +3043,10 @@ final class V3ApplicationChatBridge {
       recipientId: recipientId,
       direction: direction,
       timestamp: payload.timestampUnixSeconds,
+      imageDigest: payload.imageManifest == null
+          ? null
+          : ImageManifest.digest(payload.imageManifest!),
+      preFsImageManifest: payload.imageManifest,
       text: payload.text,
       expireAfter: payload.expireAfterUnixSeconds,
       deleteAfterRead: payload.deleteAfterRead,

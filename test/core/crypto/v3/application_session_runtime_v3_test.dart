@@ -4,6 +4,9 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:layergram/core/images/image_carrier.dart';
+import 'package:layergram/core/images/image_attachment.dart';
+import 'package:layergram/core/images/full_image.dart';
+import 'package:layergram/core/images/image_format.dart';
 import 'package:layergram/core/crypto/v3/ml_kem_768_ffi.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -293,7 +296,74 @@ void main() {
         : V3SckaCandidateFfiBackend.open(libraryPath: library);
   }
 
-  test('image bootstrap, tamper, restore and replay', () async {
+  Future<void> checkAttachment(
+      V3ApplicationChatBridge sender,
+      V3ApplicationChatBridge receiver,
+      RemoteIdentity contact,
+      V3HandshakeMode mode,
+      Future<V3ChatInboundResult> Function(String) receive,
+      MessagesRepository repository,
+      V3ApplicationSessionRuntime runtime) async {
+    final secret = img.encodePng(img.Image(width: 710, height: 980));
+    final encrypted = await ImageAttachment.seal(secret);
+    final export = await sender.prepareOutbound(
+        contact: contact,
+        mode: mode,
+        carrierMode: V3ChatCarrierMode.text,
+        text: encrypted.manifest,
+        deleteAfterRead: true,
+        eligibilityPolicy: sender.eligibilityForContact(contact));
+    final id =
+        'v3m:${export.messageExport?.logicalMessageId ?? export.preFsMetadata!.messageId}';
+    expect(await sender.loadPlaintext(id), ImageManifest.label);
+    expect(
+        await sender.storeImageBody(encrypted.body,
+            contactId: contact.identityId, outgoing: true, recordId: id),
+        isTrue);
+    final body = await sender.openImageBody(id, forRetry: true);
+    expect(body, encrypted.body);
+    final pending = await sender.pendingExportsForContact(
+        contact: contact,
+        carrierMode: V3ChatCarrierMode.text,
+        imagesOnly: true);
+    final png = FullImage.render((
+      sealed: pending.single.bundledText,
+      body: body!,
+      source: File('assets/covers/Mountain_Lake_Sunset.jpg').readAsBytesSync()
+    ));
+    final decoded = FullImage.read(png);
+    final result = await receive(decoded.sealed);
+    expect(result.status, V3ChatInboundStatus.delivered);
+    expect(result.payload!.text, ImageManifest.label);
+    expect('v3m:${result.payload!.stableMessageId}', id);
+    final corrupt = Uint8List.fromList(body)..[23] ^= 1;
+    expect(
+        await receiver.storeImageBody(corrupt,
+            contactId: sender.localIdentityId, outgoing: false, recordId: id),
+        isFalse);
+    expect(
+        await receiver.storeImageBody(decoded.body!,
+            contactId: sender.localIdentityId, outgoing: false, recordId: id),
+        isTrue);
+    expect(await receiver.openImageBody(id), secret);
+    expect(await receiver.openImageBody(id, forRetry: true), isNull);
+    expect((await receive(decoded.sealed)).payload, isNull);
+    expect(
+        await receiver.storeImageBody(body,
+            contactId: sender.localIdentityId, outgoing: false, recordId: null),
+        isFalse);
+    await repository.setActiveContext(
+        scopeToken: bobScope, storageKey: SecretKey(_testBytes(32, 0x92)));
+    expect(await receiver.openImageBody(id), secret);
+    await runtime.markProjectedMessageRead(
+        messagesRepository: repository,
+        messageRecordId: id,
+        keyTag: 'bob-primary');
+    expect(await receiver.openImageBody(id), isNull);
+    await sender.markExported(export);
+  }
+
+  Future<void> bootstrapImage(bool full) async {
     final aliceRuntime = await V3ApplicationSessionRuntime.open(
       localIdentity: alice,
       scopeToken: aliceScope,
@@ -352,6 +422,11 @@ void main() {
               pinMaximumDevice: bobBridge.pinMaximumDevice);
       await aliceBridge.ensureContactPolicy(bobContact, V3HandshakeMode.normal);
       await bobBridge.ensureContactPolicy(aliceContact, V3HandshakeMode.normal);
+      if (full) {
+        await checkAttachment(aliceBridge, bobBridge, bobContact,
+            V3HandshakeMode.normal, receive, bobMessages, bobRuntime);
+        return;
+      }
       final first = await send();
       expect(first.bundledText.startsWith('i1.'), isTrue);
       expect(first.bundledText.length, lessThanOrEqualTo(19834));
@@ -427,10 +502,9 @@ void main() {
       await aliceRuntime.close();
       await bobRuntime.close();
     }
-  });
+  }
 
-  test('maximum confirmation uses the policy revision after device pin',
-      () async {
+  Future<void> maximumImage(bool full) async {
     final aliceRuntime = await V3ApplicationSessionRuntime.open(
       localIdentity: alice,
       scopeToken: aliceScope,
@@ -539,6 +613,11 @@ void main() {
       for (final part in confirmation.parts) {
         await receiveImage(part);
       }
+      if (full) {
+        await checkAttachment(aliceBridge, bobBridge, bobContact,
+            V3HandshakeMode.maximum, receiveImage, bobMessages, bobRuntime);
+        return;
+      }
       final payload = 'LG-photo-1:${'A' * 7200}';
       final image = await aliceBridge.prepareOutbound(
           contact: bobContact,
@@ -572,8 +651,15 @@ void main() {
       await aliceRuntime.close();
       await bobRuntime.close();
     }
-  });
+  }
 
+  for (final full in [false, true]) {
+    test('image bootstrap, tamper, restore and replay full=$full',
+        () => bootstrapImage(full));
+    test(
+        'maximum confirmation uses the policy revision after device pin full=$full',
+        () => maximumImage(full));
+  }
   test('durable handshake establishes and restores both application sessions',
       () async {
     final aliceBackend = _InitialSckaBackend();

@@ -132,7 +132,8 @@ abstract final class ImageCarrier {
     return ascii.decode(packet.sublist(6, 6 + size));
   }
 
-  static img.Image decodeStill(Uint8List bytes, {bool carrier = false}) {
+  static img.Image decodeStill(Uint8List bytes,
+      {bool carrier = false, bool allowFull = false}) {
     if (bytes.length < 8 || bytes.length > maxFile) {
       throw const FormatException();
     }
@@ -146,6 +147,7 @@ abstract final class ImageCarrier {
         info.width * info.height > 16000000 ||
         max(info.width, info.height) > 8192 ||
         (carrier &&
+            !allowFull &&
             (info.width != info.height ||
                 info.width < 768 ||
                 info.width > 2048))) {
@@ -175,7 +177,11 @@ abstract final class ImagePayload {
   static const maxBytes = ImageFormatV1.maxBytes;
   static String prepare(Uint8List file, {int budget = maxBytes}) {
     if (budget < 1 || budget > maxBytes) throw const FormatException();
-    final source = ImageCarrier.decodeStill(file);
+    return prepareRaster(ImageCarrier.decodeStill(file), budget: budget);
+  }
+
+  static String prepareRaster(img.Image source, {required int budget}) {
+    if (budget < 1 || budget > maxBytes) throw const FormatException();
     final longest = max(source.width, source.height);
     for (var side = min(longest, 640); side >= 1; side = side * 3 ~/ 4) {
       final resized = img.copyResize(source,

@@ -37,6 +37,8 @@ import '../../core/crypto/v3/application_chat_bridge_v3.dart';
 import '../../core/crypto/v3/local_identity_v3.dart';
 import '../../core/crypto/v3/public_identity_v3.dart';
 import '../../core/providers.dart';
+import '../../core/images/image_format.dart';
+import '../../core/crypto/v3/application_payload_v3.dart';
 import 'v3_pending_response_queue.dart';
 
 class DecryptedMessagePreview {
@@ -191,6 +193,7 @@ class HomeController {
     required RemoteIdentity recipient,
     required V3ChatCarrierMode carrierMode,
     required String text,
+    Uint8List? imageBody,
     String coverText = '',
     int? expireAfter,
     bool deleteAfterRead = false,
@@ -220,11 +223,29 @@ class HomeController {
       eligibilityForContact: bridge.eligibilityForContact,
       maxCarrierCharacters: ref.read(coverMessageLengthLimitProvider),
     );
+    if (imageBody != null) {
+      final id = export.messageExport?.logicalMessageId ??
+          export.preFsMetadata?.messageId;
+      if (id == null ||
+          !await bridge.storeImageBody(imageBody,
+              contactId: recipient.identityId,
+              outgoing: true,
+              recordId:
+                  '${V3ApplicationPayloadCodec.messageRecordIdPrefix}$id')) {
+        throw StateError('Cannot retain encrypted attachment');
+      }
+    }
     // Normal setup control can advance inside ordinary pre-session or active
     // messages, so every successful v3 preparation may change the contact
     // security projection.
     ref.read(fsRegistryVersionProvider.notifier).state++;
     return export;
+  }
+
+  Future<Uint8List?> openImageBody(String id, {bool forRetry = false}) async {
+    final bridge = await _protocolV3Bridge();
+    if (bridge == null) return null;
+    return bridge.openImageBody(id, forRetry: forRetry);
   }
 
   Future<void> markProtocolV3Exported(
@@ -736,6 +757,9 @@ class HomeController {
         message.readAt != null) {
       return null;
     }
+    if (message.imageDigest != null && message.isV3Encrypted) {
+      return ImageManifest.label;
+    }
     if (message.text != null &&
         message.fsClassification == FsMessageClassification.preFs &&
         message.direction == 'incoming' &&
@@ -1021,12 +1045,14 @@ class HomeController {
     return v2 ?? const DecodeOutcome.noData();
   }
 
-  Future<DecodeOutcome?> receiveImage(String carrier, RemoteIdentity contact) =>
-      _tryDecodeProtocolV3(carrier, imageContact: contact);
+  Future<DecodeOutcome?> receiveImage(String carrier, RemoteIdentity contact,
+          {Uint8List? body}) =>
+      _tryDecodeProtocolV3(carrier, imageContact: contact, imageBody: body);
 
   Future<DecodeOutcome?> _tryDecodeProtocolV3(
     String source, {
     RemoteIdentity? imageContact,
+    Uint8List? imageBody,
     String? hintContactId,
   }) async {
     final bridge = await _protocolV3Bridge();
@@ -1051,6 +1077,27 @@ class HomeController {
       return null;
     }
 
+    if (imageContact != null &&
+        (inbound.status == V3ChatInboundStatus.delivered ||
+            inbound.status == V3ChatInboundStatus.committedReplay)) {
+      final payload = inbound.payload;
+      if (payload?.imageManifest != null && imageBody == null) return null;
+      if (imageBody != null) {
+        if (inbound.status == V3ChatInboundStatus.delivered &&
+            payload?.imageManifest == null) {
+          return null;
+        }
+        final stored = await bridge.storeImageBody(imageBody,
+            contactId: imageContact.identityId,
+            outgoing: false,
+            recordId: payload == null
+                ? null
+                : '${V3ApplicationPayloadCodec.messageRecordIdPrefix}${payload.stableMessageId}');
+        if (!stored && inbound.status == V3ChatInboundStatus.delivered) {
+          return null;
+        }
+      }
+    }
     final contact = inbound.contact;
     if (contact != null && inbound.responses.isNotEmpty) {
       _pendingV3Responses.addAll(contact.identityId, inbound.responses);

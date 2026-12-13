@@ -15,6 +15,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../images/image_format.dart';
 import 'lmf_v3.dart';
 
 /// Canonical user-message plaintext carried inside an authenticated TR3 frame.
@@ -37,6 +38,7 @@ final class V3ApplicationPayload {
     bool alsoSentIdentityOnly = false,
   }) {
     _validateCounter(timestampUnixSeconds, 'timestampUnixSeconds');
+    if (ImageManifest.isManifest(text)) ImageManifest.digest(text);
     final expiry = expireAfterUnixSeconds;
     if (expiry != null) {
       _validateCounter(expiry, 'expireAfterUnixSeconds');
@@ -108,21 +110,25 @@ final class V3ApplicationPayload {
     required Uint8List messageId,
     required Uint8List senderIdentityDigest,
     required Uint8List recipientIdentityDigest,
-    required this.text,
+    required String text,
     required this.timestampUnixSeconds,
     required this.senderDisplayName,
     required this.expireAfterUnixSeconds,
     required this.deleteAfterRead,
     required this.backupExcluded,
     required this.alsoSentIdentityOnly,
-  })  : _messageId = messageId,
+  })  : _wireText = text,
+        _messageId = messageId,
         _senderIdentityDigest = senderIdentityDigest,
         _recipientIdentityDigest = recipientIdentityDigest;
 
   final Uint8List _messageId;
   final Uint8List _senderIdentityDigest;
   final Uint8List _recipientIdentityDigest;
-  final String text;
+  final String _wireText;
+  String? get imageManifest =>
+      ImageManifest.isManifest(_wireText) ? _wireText : null;
+  String get text => imageManifest == null ? _wireText : ImageManifest.label;
   final int timestampUnixSeconds;
   final String senderDisplayName;
   final int? expireAfterUnixSeconds;
@@ -159,8 +165,11 @@ abstract final class V3ApplicationPayloadCodec {
   static const int _deleteAfterReadFlag = 1 << 0;
   static const int _backupExcludedFlag = 1 << 1;
   static const int _identityOnlyCopyFlag = 1 << 2;
-  static const int _knownFlags =
-      _deleteAfterReadFlag | _backupExcludedFlag | _identityOnlyCopyFlag;
+  static const int _imageFlag = 1 << 3;
+  static const int _knownFlags = _imageFlag |
+      _deleteAfterReadFlag |
+      _backupExcludedFlag |
+      _identityOnlyCopyFlag;
 
   static Uint8List encode(V3ApplicationPayload payload) {
     final name = _validatedUtf8(
@@ -170,7 +179,7 @@ abstract final class V3ApplicationPayloadCodec {
       allowEmpty: true,
     );
     final text = _validatedUtf8(
-      payload.text,
+      payload._wireText,
       maxTextBytes,
       'text',
       allowEmpty: false,
@@ -186,7 +195,7 @@ abstract final class V3ApplicationPayloadCodec {
       encoded.setRange(offset, offset + magic.length, magic);
       offset += magic.length;
       encoded[offset++] = formatVersion;
-      var flags = 0;
+      var flags = payload.imageManifest == null ? 0 : _imageFlag;
       if (payload.deleteAfterRead) flags |= _deleteAfterReadFlag;
       if (payload.backupExcluded) flags |= _backupExcludedFlag;
       if (payload.alsoSentIdentityOnly) flags |= _identityOnlyCopyFlag;
@@ -301,6 +310,9 @@ abstract final class V3ApplicationPayloadCodec {
         throw const FormatException(
           'Invalid Layergram v3 application payload UTF-8',
         );
+      }
+      if ((flags & _imageFlag != 0) != ImageManifest.isManifest(text)) {
+        throw const FormatException('Invalid attachment flag');
       }
       final payload = V3ApplicationPayload(
         messageId: messageId,

@@ -21,6 +21,10 @@ import '../../core/crypto/stego_encoder.dart';
 import '../../core/crypto/v3/application_chat_bridge_v3.dart';
 import '../../core/crypto/v3/lmf_v3.dart';
 import '../../core/images/image_carrier.dart';
+import '../../core/images/image_analysis.dart';
+import '../../core/images/image_attachment.dart';
+import '../../core/images/image_format.dart';
+import '../../core/images/full_image.dart';
 import '../../core/crypto/v3/application_payload_v3.dart';
 import '../../core/crypto/v3/local_identity_v3.dart' show V3HandshakeMode;
 import '../../core/providers.dart';
@@ -190,6 +194,7 @@ class ChatViewState extends ConsumerState<ChatView> {
   bool _dirtySinceEncode = true;
   bool _sending = false;
   bool _exporting = false;
+  bool _openingImage = false;
   void _setImageBusy(bool busy) => setState(() => _exporting = busy);
   OverlayEntry? _exportToastEntry;
   Timer? _exportToastTimer;
@@ -1306,7 +1311,8 @@ class ChatViewState extends ConsumerState<ChatView> {
           )
         : const RelativeRect.fromLTRB(100, 100, 100, 100);
 
-    final photo = ImagePayload.preview(displayText) != null;
+    final photo = message.imageDigest != null ||
+        ImagePayload.preview(displayText) != null;
     final hasCover = message.rawSource != null && message.rawSource!.isNotEmpty;
 
     showMenu(
@@ -1385,7 +1391,8 @@ class ChatViewState extends ConsumerState<ChatView> {
         case 'share':
           if (!mounted) return;
           if (photo) {
-            await _imageAction(_ImageAction.retry, recordId: message.id);
+            await _imageAction(_ImageAction.retry,
+                recordId: message.id, fullRetry: message.imageDigest != null);
           } else {
             await shareTextExternally(context, displayText);
           }
@@ -2808,8 +2815,26 @@ class ChatViewState extends ConsumerState<ChatView> {
                                           ? CrossAxisAlignment.start
                                           : CrossAxisAlignment.end,
                                       children: [
-                                        if (photo != null)
-                                          _PhotoPreview(bytes: photo)
+                                        if (!expired && m.imageDigest != null)
+                                          TextButton.icon(
+                                              icon: const Icon(
+                                                  Icons.image_outlined),
+                                              onPressed: m.imageBody == null ||
+                                                      (m.deleteAfterRead &&
+                                                          m.readAt != null)
+                                                  ? null
+                                                  : () => _openAttachment(m),
+                                              label: Text(m.imageBody == null
+                                                  ? _photoLabel(
+                                                      'Riapri il PNG originale',
+                                                      'Reopen original PNG')
+                                                  : _photoLabel('Apri immagine',
+                                                      'Open image')))
+                                        else if (photo != null)
+                                          InkWell(
+                                              onTap: () => _inspectImage(photo),
+                                              child:
+                                                  _PhotoPreview(bytes: photo))
                                         else
                                           _shouldLinkify(displayText)
                                               ? Linkify(

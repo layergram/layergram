@@ -1,0 +1,94 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:layergram/core/images/full_image.dart';
+import 'package:layergram/core/images/image_analysis.dart';
+import 'package:layergram/core/images/image_attachment.dart';
+import 'package:layergram/core/images/image_carrier.dart';
+import 'package:layergram/core/images/image_format.dart';
+
+void main() {
+  final lake = File('assets/covers/Mountain_Lake_Sunset.jpg').readAsBytesSync();
+  final page = img.Image(width: 480, height: 720);
+  img.fill(page, color: img.ColorRgb8(255, 255, 255));
+  for (int y = 0; y < 700; y += 36) {
+    img.drawString(page, 'Invoice 12345678   total 35.40',
+        font: img.arial24, x: 14, y: y, color: img.ColorRgb8(0, 0, 0));
+  }
+  page.textData = {'author': 'private'};
+  final scan = img.encodePng(page);
+  test('Automatic preserves text and removes metadata', () {
+    final plan = ImageAnalysis.plan((bytes: scan, targets: 0, scan: false));
+    expect(plan.kind, ImageKind.document);
+    final clean = img.decodePng(plan.full!)!;
+    expect(clean.getBytes(), page.getBytes());
+    expect(clean.textData, isNot(contains('author')));
+    expect(ImageAnalysis.classify(img.Image(width: 400, height: 400)),
+        ImageKind.graphics);
+    expect(ImageAnalysis.classify(ImageCarrier.decodeStill(lake)),
+        ImageKind.photo);
+    expect(() => ImageAnalysis.validateSecret(lake), throwsFormatException);
+  });
+  test('Manual scan exposes a separate crop and preserves the whole input', () {
+    final desk = img.Image(width: 600, height: 840);
+    img.compositeImage(desk, page, dstX: 60, dstY: 60);
+    final plan = ImageAnalysis.plan(
+        (bytes: img.encodePng(desk), targets: 1, scan: true));
+    expect(img.decodePng(plan.full!)!.width, 600);
+    expect(img.decodePng(plan.corrected!)!.width, closeTo(480, 4));
+  });
+  test('Compact photo can travel in a document without cropping', () {
+    final cover = ImageAnalysis.prepareCover((bytes: scan, mode: null));
+    expect(cover.mode, CoverMode.exact);
+    expect(cover.rgb.first, 255);
+    expect(cover.rgb.last, 255);
+    final png = PhotoCover.render(
+        (sealed: 'sealed-photo', mode: cover.mode, rgb: cover.rgb));
+    expect(FullImage.read(png), (sealed: 'sealed-photo', body: null));
+    expect(ImageAnalysis.prepareCover((bytes: lake, mode: null)).mode,
+        CoverMode.jpeg);
+    expect(FullImage.read(ImageCarrier.render('legacy')).sealed, 'legacy');
+  });
+  test('Full image rejects wrong keys, damaged bodies and oversized inputs',
+      () async {
+    final a = await ImageAttachment.seal(scan);
+    final b = await ImageAttachment.seal(scan);
+    expect(a.manifest, isNot(b.manifest));
+    expect(ImageFormatV1.matches(ImageManifest.label), isFalse);
+    expect(() => ImageManifest.digest('${a.manifest}x'), throwsFormatException);
+    final wrong = a.manifest.substring(0, ImageManifest.prefix.length + 44) +
+        b.manifest.substring(ImageManifest.prefix.length + 44);
+    await expectLater(ImageAttachment.open(wrong, a.body), throwsA(anything));
+    await expectLater(
+        ImageAttachment.open(a.manifest, Uint8List.fromList(a.body)..[10] ^= 1),
+        throwsFormatException);
+    await expectLater(
+        ImageAttachment.seal(Uint8List(ImageAttachment.maxBytes + 1)),
+        throwsFormatException);
+  });
+  for (final pair in [(scan, lake), (lake, scan), (scan, scan)]) {
+    test('Exact PNG round trip ${pair.$1.length} inside ${pair.$2.length}',
+        () async {
+      final secret =
+          ImageAnalysis.plan((bytes: pair.$1, targets: 1, scan: false)).full!;
+      final a = await ImageAttachment.seal(secret);
+      final png =
+          FullImage.render((sealed: 'sealed', body: a.body, source: pair.$2));
+      final result = FullImage.read(png);
+      expect(result.sealed, 'sealed');
+      expect(await ImageAttachment.open(a.manifest, result.body!), secret);
+      final visible = img.decodePng(png)!;
+      final original = ImageCarrier.decodeStill(pair.$2);
+      expect(visible.width / visible.height,
+          closeTo(original.width / original.height, .005));
+      expect(visible.textData, isNot(contains('author')));
+      visible.data!.toUint8List()[20] ^= 1;
+      expect(
+          () => FullImage.read(img.encodePng(visible)), throwsFormatException);
+      expect(() => FullImage.read(img.encodeJpg(visible, quality: 90)),
+          throwsFormatException);
+    });
+  }
+}

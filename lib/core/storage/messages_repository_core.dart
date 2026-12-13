@@ -234,11 +234,10 @@ class MessagesRepositoryCore {
     // normal message operations must leave them untouched. Never cache and
     // replay opaque envelopes: another repository may have deleted a custody
     // journal or imported a newer ratchet state since this view was loaded.
-    if (_visibleRecordKey != null) {
-      await _box.delete(_visibleRecordKey);
-    }
+    // Keep the previous encrypted state until the replacement is ready.
     final storageKey = _storageKey;
     if (_messages.isEmpty || storageKey == null) {
+      if (_visibleRecordKey != null) await _box.delete(_visibleRecordKey);
       _visibleRecordKey = null;
       return;
     }
@@ -301,6 +300,36 @@ class MessagesRepositoryCore {
     await _persistAll();
     _controller.add(List.unmodifiable(_messages));
   }
+
+  Future<bool> attachImageBody(
+          {required String id,
+          required String digest,
+          required String encrypted,
+          MessagesRepositoryContextLease? lease}) =>
+      _serialized(() async {
+        if (lease != null) _validateContextLease(lease);
+        await _ensureLoaded();
+        if (!_hasScope || _storageKey == null) return false;
+        final index = _messages.indexWhere((m) =>
+            m.id == id &&
+            m.isV3Encrypted &&
+            m.imageDigest == digest &&
+            m.imageBody == null &&
+            !m.isDeleted &&
+            (m.expireAfter == null || m.expireAfter! >= _now) &&
+            (!m.deleteAfterRead || m.readAt == null));
+        if (index < 0) return false;
+        final previous = _messages[index];
+        _messages[index] = previous.copyWith(imageBody: encrypted);
+        try {
+          await _persistAll();
+        } catch (_) {
+          _messages[index] = previous;
+          rethrow;
+        }
+        _controller.add(List.unmodifiable(_messages));
+        return true;
+      });
 
   Future<void> clearAll() => _serialized(() async {
         _messages.clear();
