@@ -1322,7 +1322,7 @@ Future<V3LmfFrame> _completeAckFrame(
   final nonce = material.nonce;
   if (useWrongNonce) nonce[0] ^= 1;
   try {
-    return V3LmfAead.sealSingle(
+    return await V3LmfAead.sealSingle(
       metadata: metadata,
       plaintext: plaintext,
       secretKey: useWrongAeadKey

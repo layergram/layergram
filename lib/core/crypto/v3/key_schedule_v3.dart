@@ -257,7 +257,7 @@ final class V3MessageKeyMaterial {
       throw StateError('Layergram v3 nonce context drift');
     }
     try {
-      return _deriveHkdfSha256(
+      return await _deriveHkdfSha256(
         inputKeyMaterial: _nonceSeed,
         salt: _zeroSalt,
         info: _concat(<List<int>>[

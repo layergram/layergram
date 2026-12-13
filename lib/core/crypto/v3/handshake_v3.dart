@@ -79,7 +79,7 @@ final class V3LocalDeviceHandle {
       await pair.extractPrivateKeyBytes(),
     );
     try {
-      return fromSeed(privateSeed);
+      return await fromSeed(privateSeed);
     } finally {
       _wipeV3HandshakeBytes(privateSeed);
     }

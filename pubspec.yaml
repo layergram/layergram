@@ -41,6 +41,7 @@ dependencies:
   android_intent_plus: ^5.0.0
 
 dev_dependencies:
+  xml: ^7.0.1
   flutter_test:
     sdk: flutter
   integration_test:

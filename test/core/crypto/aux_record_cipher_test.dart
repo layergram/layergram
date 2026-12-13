@@ -82,6 +82,30 @@ void main() {
       expect(result, isNull);
     });
 
+    for (final embedded in [true, false]) {
+      test('authentication failure returns null (embedded ID: $embedded)',
+          () async {
+        final payload = {'v': 1, 'kind': 'aux_state'};
+        final (:recordId, :encryptedRecord) = await AuxRecordCipher.encrypt(
+          payload: payload,
+          auxStorageKey: auxKey,
+        );
+        final blob = base64Url.decode(base64Url.normalize(encryptedRecord));
+        final idLength = base64Url.decode(base64Url.normalize(recordId)).length;
+        final bytes = embedded ? blob : blob.sublist(idLength);
+
+        Future<Map<String, dynamic>?> read() => AuxRecordCipher.decrypt(
+              encryptedRecord: base64Url.encode(bytes),
+              recordId: recordId,
+              auxStorageKey: auxKey,
+            );
+
+        expect(await read(), payload);
+        bytes.last ^= 1;
+        await expectLater(read(), completion(isNull));
+      });
+    }
+
     // T1.2b — Wrong recordId cannot decrypt (key derivation mismatch).
     test('decrypt with wrong recordId returns null', () async {
       final payload = {'v': 1, 'kind': 'aux_state', 'records': []};
