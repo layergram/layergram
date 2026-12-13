@@ -88,6 +88,39 @@ void main() {
         ImageAttachment.seal(Uint8List(ImageAttachment.maxBytes + 1)),
         throwsFormatException);
   });
+  test('Full color grid preserves a scan and rejects damage', () async {
+    final original =
+        ImageAnalysis.plan((bytes: scan, targets: 1, scan: false)).full!;
+    final encrypted = await ImageAttachment.seal(original);
+    final png = FullImage.render(
+        (sealed: 'sealed', body: encrypted.body, source: null));
+    final packet = FullImage.read(png);
+    expect(packet.sealed, 'sealed');
+    expect(
+        await ImageAttachment.open(encrypted.manifest, packet.body!), original);
+    final raster = img.decodePng(png)!;
+    expect(raster.width, raster.height);
+    expect(raster.data!.toUint8List().toSet(), {40, 215});
+    raster.data!.toUint8List()[20] ^= 1;
+    expect(() => FullImage.read(img.encodePng(raster)), throwsFormatException);
+    expect(() => FullImage.read(img.encodeJpg(raster, quality: 90)),
+        throwsFormatException);
+  });
+  test('Full grid holds the maximum body and envelope in a single PNG',
+      () async {
+    final encrypted =
+        await ImageAttachment.seal(Uint8List(ImageAttachment.maxBytes));
+    final body = encrypted.body;
+    final sealed = 'A' * ImageCarrier.capacity;
+    final png = FullImage.render((sealed: sealed, body: body, source: null));
+    expect(png.length, lessThanOrEqualTo(ImageCarrier.maxFile));
+    final info = img.PngDecoder().startDecode(png)!;
+    expect(info.width, greaterThan(3000));
+    expect(info.width, info.height);
+    final packet = FullImage.read(png);
+    expect(ImageAttachment.digest(packet.body!), ImageAttachment.digest(body));
+    expect(packet.sealed, sealed);
+  }, timeout: const Timeout(Duration(minutes: 2)));
   for (final pair in [(scan, lake), (lake, scan), (scan, scan)]) {
     test('Exact PNG round trip ${pair.$1.length} inside ${pair.$2.length}',
         () async {

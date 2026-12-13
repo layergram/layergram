@@ -27,9 +27,17 @@ background. There is no OCR or automatic text substitution.
 transparency onto white, applies orientation and encodes an 8-bit RGB PNG
 without source metadata. The 4 MiB limit applies to this normalized PNG.
 Larger inputs require an explicit choice of reduced quality or another image.
-Use a photo or a page as the public cover. The whole cover is resampled if
-necessary to hold the packet. Check it before sharing. Send the **original
-PNG as a file**. Recompression, resizing or editing can destroy the data.
+
+Choose **Export color grid** to send without a cover, or **Choose cover**
+to use a photo or page. The full-resolution grid sizes itself to the
+encrypted packet. It uses eight colors, with channel levels 40 and 215,
+so the same LGI3 decoder reads both formats. The cover option retains the
+whole visible image and resamples it if necessary. Check it before sharing.
+You can choose again when retrying a pending message. Both choices reuse
+the same ciphertext and journal entry.
+
+For either full-resolution option send the **original PNG as a file**.
+Recompression, resizing or editing can destroy the data.
 Tap **Open image** in the receiving chat to inspect the secret.
 
 LGI3 encrypts the normalized PNG with a fresh AES-256-GCM key, a 12-byte
@@ -70,7 +78,7 @@ for other covers. Manual reduced quality exposes both choices.
 * **PNG only** changes selected RGB channel values by at most one compared
   with the normalized square. The sender checks PNG recovery. Send the
   original file unchanged.
-* **Color grid** retains LGI1. Prefer it when the transport resizes images.
+* **Reduced color grid** uses LGI1. Prefer it when the transport resizes images.
 
 Selecting a cover prepares the v3 message. The last preview shows the public
 image. Choose **Change cover** to replace it as often as needed without

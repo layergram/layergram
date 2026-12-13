@@ -332,7 +332,12 @@ void main() {
       body: body!,
       source: File('assets/covers/Mountain_Lake_Sunset.jpg').readAsBytesSync()
     ));
-    final decoded = FullImage.read(png);
+    final grid = FullImage.render(
+        (sealed: pending.single.bundledText, body: body, source: null));
+    final decoded = FullImage.read(grid);
+    final covered = FullImage.read(png);
+    expect(decoded.sealed, covered.sealed);
+    expect(decoded.body, covered.body);
     final result = await receive(decoded.sealed);
     expect(result.status, V3ChatInboundStatus.delivered);
     expect(result.payload!.text, ImageManifest.label);
@@ -348,7 +353,7 @@ void main() {
         isTrue);
     expect(await receiver.openImageBody(id), secret);
     expect(await receiver.openImageBody(id, forRetry: true), isNull);
-    expect((await receive(decoded.sealed)).payload, isNull);
+    expect((await receive(covered.sealed)).payload, isNull);
     expect(
         await receiver.storeImageBody(body,
             contactId: sender.localIdentityId, outgoing: false, recordId: null),

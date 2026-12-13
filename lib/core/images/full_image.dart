@@ -19,7 +19,7 @@ abstract final class FullImage {
   static const _maxPixels = 12500000;
 
   static Uint8List render(
-      ({String sealed, Uint8List body, Uint8List source}) request) {
+      ({String sealed, Uint8List body, Uint8List? source}) request) {
     final body = request.body;
     if (body.length <= 28 ||
         body.length > ImageAttachment.maxBytes + 28 ||
@@ -40,24 +40,18 @@ abstract final class FullImage {
         sha256
             .convert(Uint8List.sublistView(packet, 0, packet.length - 32))
             .bytes);
-    final src = img.bakeOrientation(ImageCarrier.decodeStill(request.source));
-    final (w, h) = dimensions(src.width, src.height, body.length);
-    final resized = w == src.width && h == src.height
-        ? src
-        : img.copyResize(src,
-            width: w, height: h, interpolation: img.Interpolation.linear);
-    // Rebuild pixels only. Never transfer EXIF, profiles, or thumbnails.
-    final clean = img.Image.fromBytes(
-        width: w,
-        height: h,
-        bytes: resized.data!.toUint8List().buffer,
-        order: img.ChannelOrder.rgb);
+    final source = request.source;
+    final grid = source == null;
+    final clean = grid ? _grid(packet.length) : _cover(source, body.length);
     final rgb = clean.data!.toUint8List();
     final stride = rgb.length ~/ 8;
     for (var i = 0; i < packet.length; i++) {
       for (var bit = 0; bit < 8; bit++) {
         final pos = bit * stride + i;
-        rgb[pos] = (rgb[pos] & 254) | ((packet[i] >> bit) & 1);
+        final value = (packet[i] >> bit) & 1;
+        // The grid uses two visible levels with matching parity. Both
+        // transports therefore use exactly the same LGI3 decoder.
+        rgb[pos] = grid ? (value == 0 ? 40 : 215) : (rgb[pos] & 254) | value;
       }
     }
     final png = img.encodePng(clean, level: 3);
@@ -69,6 +63,30 @@ abstract final class FullImage {
       throw const FormatException('PNG verification failed');
     }
     return png;
+  }
+
+  static img.Image _grid(int length) {
+    // Eight bit planes distributed over three RGB channels per pixel.
+    final side = max(256, sqrt((length * 8 + 2) ~/ 3).ceil());
+    final image = img.Image(width: side, height: side);
+    final rgb = image.data!.toUint8List();
+    rgb.fillRange(0, rgb.length, 40);
+    return image;
+  }
+
+  static img.Image _cover(Uint8List source, int bodyLength) {
+    final src = img.bakeOrientation(ImageCarrier.decodeStill(source));
+    final (w, h) = dimensions(src.width, src.height, bodyLength);
+    final resized = w == src.width && h == src.height
+        ? src
+        : img.copyResize(src,
+            width: w, height: h, interpolation: img.Interpolation.linear);
+    // Rebuild pixels only. Never transfer EXIF, profiles, or thumbnails.
+    return img.Image.fromBytes(
+        width: w,
+        height: h,
+        bytes: resized.data!.toUint8List().buffer,
+        order: img.ChannelOrder.rgb);
   }
 
   /// Keep the entire cover. A small cover can be enlarged but never cropped.

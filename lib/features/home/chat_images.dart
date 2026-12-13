@@ -200,11 +200,12 @@ extension _ChatImages on ChatViewState {
                       onPressed: () => Navigator.pop(ctx),
                       child: Text(
                           MaterialLocalizations.of(ctx).cancelButtonLabel)),
-                  if (!full)
-                    OutlinedButton(
-                        onPressed: () => accept(_PhotoTransport.colors),
-                        child: Text(_photoLabel(
-                            'Esporta griglia a colori', 'Export color grid'))),
+                  OutlinedButton(
+                      onPressed: bytes == null
+                          ? null
+                          : () => accept(_PhotoTransport.colors),
+                      child: Text(_photoLabel(
+                          'Esporta griglia a colori', 'Export color grid'))),
                   FilledButton(
                       onPressed: bytes == null
                           ? null
@@ -384,39 +385,44 @@ extension _ChatImages on ChatViewState {
               recordId;
         });
         if (!mounted || !current()) return;
+        final transport = await scope.show<_PhotoTransport>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+                  title: Text(recipient.displayName),
+                  children: [
+                    if (fullRetry)
+                      Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                          child: Text(_photoLabel(
+                              'Risoluzione completa. Invia il PNG come file originale, senza ricomprimerlo.',
+                              'Full resolution. Send the original PNG as a file without recompression.'))),
+                    SimpleDialogOption(
+                        onPressed: () =>
+                            Navigator.pop(ctx, _PhotoTransport.cover),
+                        child: Text(
+                            _photoLabel('Foto di copertura', 'Cover photo'))),
+                    SimpleDialogOption(
+                        onPressed: () =>
+                            Navigator.pop(ctx, _PhotoTransport.colors),
+                        child: Text(
+                            _photoLabel('Griglia a colori', 'Color grid'))),
+                  ],
+                ));
+        if (transport == null || !mounted || !current()) return;
         if (fullRetry) {
           body = await controller.openImageBody(recordId!, forRetry: true);
           if (!mounted || !current() || body == null) return;
-          inspect = await controller.openImageBody(recordId);
-          scope.hold(inspect);
-          if (!mounted || !current() || inspect == null) return;
-          await compute(ImageAnalysis.validateSecret, inspect);
-          if (!mounted || !current()) return;
-          cover = await _chooseCover(current, fullLength: body.length);
-          if (cover == null || !current()) return;
-        } else {
-          final transport = await scope.show<_PhotoTransport>(
-              context: context,
-              builder: (ctx) => SimpleDialog(
-                    title: Text(recipient.displayName),
-                    children: [
-                      SimpleDialogOption(
-                          onPressed: () =>
-                              Navigator.pop(ctx, _PhotoTransport.cover),
-                          child: Text(
-                              _photoLabel('Foto di copertura', 'Cover photo'))),
-                      SimpleDialogOption(
-                          onPressed: () =>
-                              Navigator.pop(ctx, _PhotoTransport.colors),
-                          child: Text(
-                              _photoLabel('Griglia a colori', 'Color grid'))),
-                    ],
-                  ));
-          if (transport == null || !mounted || !current()) return;
-          if (transport == _PhotoTransport.cover) {
-            cover = await _chooseCover(current);
-            if (cover == null || !current()) return;
+        }
+        if (transport == _PhotoTransport.cover) {
+          if (fullRetry) {
+            inspect = await controller.openImageBody(recordId!);
+            scope.hold(inspect);
+            if (!mounted || !current() || inspect == null) return;
+            await compute(ImageAnalysis.validateSecret, inspect);
+            if (!mounted || !current()) return;
           }
+          cover = await _chooseCover(current, fullLength: body?.length);
+          if (cover == null || !current()) return;
         }
       } else {
         final Uint8List bytes;
@@ -534,7 +540,12 @@ extension _ChatImages on ChatViewState {
       if (!current() || export.remoteIdentityId != recipient.identityId) return;
       final Uint8List png;
       if (cover == null) {
-        png = await compute(ImageCarrier.render, export.bundledText);
+        scope.release(inspect);
+        inspect = null;
+        png = body == null
+            ? await compute(ImageCarrier.render, export.bundledText)
+            : await compute(FullImage.render,
+                (sealed: export.bundledText, body: body, source: null));
       } else {
         if (!mounted) return;
         // Seal only once. Changing the public image must never create a new
