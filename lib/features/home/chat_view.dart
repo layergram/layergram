@@ -36,6 +36,7 @@ import '../identities/identities_controller.dart';
 import '../shell/app_shell_navigation.dart';
 import 'home_controller.dart';
 import 'message_output_mode.dart';
+import 'private_photo.dart';
 
 part 'chat_images.dart';
 

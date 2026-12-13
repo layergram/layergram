@@ -13,6 +13,25 @@ rotation, filters or cropping. If import fails, request the original PNG.
 The pattern is recognizable and does not conceal that data is being sent.
 The transport can also observe participants, timing and file size.
 
+## Take a photo on Android or iOS
+
+Choose **Take photo** in the image menu. Allow camera access, take the shot,
+check the recipient and reduced preview, then confirm sharing. Cancel to
+discard the shot before the send journal is created. The app captures in
+memory and does not request a gallery write, launch an external camera or
+create a plaintext photo file. Android uses the current CameraX preview frame.
+iOS uses AVFoundation. Ordinary chat retention still applies to the reduced
+photo after confirmation. A receiving share target can store the encrypted PNG.
+
+The camera follows Layergram screen protection. Android sets the secure
+window flag before displaying the camera dialog and updates it with the
+activity preference. On iOS the view lives inside the existing protected
+content hierarchy and shares its recording and background shield. Screenshot
+prevention on iOS is best effort. The confirmation preview uses the existing
+chat window. Physical-device checks should cover screenshots with protection
+on and off, screen recording, switching apps, permission denial, cancellation
+and checking the photo library after both cancellation and sharing.
+
 ## Security boundary
 
 * Normal mode before session readiness uses a dedicated hybrid image suite.

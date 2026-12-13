@@ -1,6 +1,6 @@
 part of 'chat_view.dart';
 
-enum _ImageAction { send, receive, retry }
+enum _ImageAction { capture, send, receive, retry }
 
 String _preparePhoto(({Uint8List bytes, int targets}) request) {
   // Reserve room for the additional per-device LMF and ratchet headers.
@@ -22,6 +22,15 @@ extension _ChatImages on ChatViewState {
         enabled: !_sending && !_exporting,
         onSelected: _imageAction,
         itemBuilder: (_) => [
+          if (AppPlatform.isAndroid || AppPlatform.isIOS)
+            PopupMenuItem(
+              value: _ImageAction.capture,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.camera_alt_outlined, size: 20),
+                const SizedBox(width: 12),
+                Text(_photoLabel('Scatta foto', 'Take photo')),
+              ]),
+            ),
           PopupMenuItem(
               value: _ImageAction.send,
               child: Text(
@@ -39,6 +48,7 @@ extension _ChatImages on ChatViewState {
     final controller = ref.read(homeControllerProvider);
     bool current() =>
         mounted && widget.contact.identityId == recipient.identityId;
+    Uint8List? captured;
     _setImageBusy(true);
     try {
       late final V3ChatOutboundExport export;
@@ -54,18 +64,38 @@ extension _ChatImages on ChatViewState {
               recordId;
         });
       } else {
-        final file = await openFile(acceptedTypeGroups: const [
-          XTypeGroup(
-              label: 'JPEG / PNG',
-              extensions: ['jpg', 'jpeg', 'png'],
-              mimeTypes: ['image/jpeg', 'image/png'],
-              uniformTypeIdentifiers: ['public.jpeg', 'public.png']),
-        ]);
-        if (file == null || !current()) return;
-        if (await file.length() > ImageCarrier.maxFile) {
-          throw const FormatException();
+        final Uint8List bytes;
+        if (action == _ImageAction.capture) {
+          try {
+            captured = await PrivatePhoto.capture(
+                _photoLabel('Scatta foto', 'Take photo'));
+          } on PlatformException catch (e) {
+            if (mounted && current()) {
+              _showComposerFailureSnackbar(e.code == 'denied'
+                  ? _photoLabel(
+                      'Consenti a Layergram di usare la fotocamera nelle impostazioni del dispositivo.',
+                      'Allow camera access for Layergram in device settings.')
+                  : _photoLabel(
+                      'Fotocamera non disponibile.', 'Camera unavailable.'));
+            }
+            return;
+          }
+          if (captured == null || !current()) return;
+          bytes = captured;
+        } else {
+          final file = await openFile(acceptedTypeGroups: const [
+            XTypeGroup(
+                label: 'JPEG / PNG',
+                extensions: ['jpg', 'jpeg', 'png'],
+                mimeTypes: ['image/jpeg', 'image/png'],
+                uniformTypeIdentifiers: ['public.jpeg', 'public.png']),
+          ]);
+          if (file == null || !current()) return;
+          if (await file.length() > ImageCarrier.maxFile) {
+            throw const FormatException();
+          }
+          bytes = await file.readAsBytes();
         }
-        final bytes = await file.readAsBytes();
         if (action == _ImageAction.receive) {
           final carrier = await compute(ImageCarrier.read, bytes);
           if (!current()) return;
@@ -99,6 +129,8 @@ extension _ChatImages on ChatViewState {
         }
         final payload = await compute(
             _preparePhoto, (bytes: bytes, targets: status.activeSessionCount));
+        captured?.fillRange(0, captured.length, 0);
+        captured = null;
         if (!mounted || !current()) return;
         final ok = await showDialog<bool>(
             context: context,
@@ -160,6 +192,7 @@ extension _ChatImages on ChatViewState {
                 'Could not share. Check the session and use a JPEG or PNG up to 16 MiB.'));
       }
     } finally {
+      captured?.fillRange(0, captured.length, 0);
       if (mounted) _setImageBusy(false);
     }
   }

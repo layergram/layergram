@@ -243,6 +243,7 @@ class SceneDelegate: FlutterSceneDelegate {
   private var protectedRootViewController: ScreenProtectedHostingViewController?
   private var qrBrightnessRequested = false
   private var previousScreenBrightness: CGFloat?
+  private weak var photoCamera: PrivatePhotoCamera?
   private var systemKeyboardHost: SystemKeyboardHost?
 
   override func scene(
@@ -287,7 +288,13 @@ class SceneDelegate: FlutterSceneDelegate {
     updatePrivacyShieldForCurrentState()
   }
 
+  override func sceneDidEnterBackground(_ scene: UIScene) {
+    photoCamera?.cancel()
+    super.sceneDidEnterBackground(scene)
+  }
+
   override func sceneDidDisconnect(_ scene: UIScene) {
+    photoCamera?.cancel()
     systemKeyboardHost?.disconnect()
     systemKeyboardHost = nil
     restorePreviousScreenBrightness(clearRequest: true)
@@ -326,6 +333,22 @@ class SceneDelegate: FlutterSceneDelegate {
   private func setupMethodChannel() {
     guard let controller = flutterViewController else {
       return
+    }
+
+    let photos = FlutterMethodChannel(
+      name: "layergram/private_photo", binaryMessenger: controller.binaryMessenger)
+    photos.setMethodCallHandler { [weak self, weak controller] call, result in
+      guard call.method == "capture" else { result(FlutterMethodNotImplemented); return }
+      guard let self, let controller, self.photoCamera == nil,
+            let host = self.protectedRootViewController,
+            host.contentViewController === controller, controller.view.window != nil else {
+        result(FlutterError(code: "unavailable", message: nil, details: nil))
+        return
+      }
+      let camera = PrivatePhotoCamera()
+      self.photoCamera = camera
+      let label = (call.arguments as? [String: String])?["label"] ?? "Take photo"
+      camera.open(in: controller, label: label, result: result)
     }
 
     let channel = FlutterMethodChannel(

@@ -23,7 +23,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Use Face ID or Touch ID to unlock the app and protect your data.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Used to scan Layergram identity QR codes.</string>
+	<string>Scan Layergram identity QR codes and take photos for encrypted messages without saving them to Photos.</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
