@@ -50,6 +50,13 @@ class LocalStorageSecurityService {
   final SecureStorageService _secureStorage;
   final LocalIdentityVault _localIdentityVault;
 
+  /// Full installation reset only. Do not clear unrelated keychain services.
+  Future<void> resetDatabase() async {
+    await LocalDatabase.clearAll();
+    await _secureStorage.delete(_dbMasterKeyKey);
+    await _secureStorage.delete(_layoutVersionKey);
+  }
+
   Future<void> ensureCurrentLayout() async {
     final current = await _secureStorage.read(_layoutVersionKey);
     if (current == _layoutVersion) {
@@ -72,7 +79,7 @@ class LocalStorageSecurityService {
     // history. Preserve opaque envelopes in place, including locked domains.
     // The pre-v2 plaintext layout still needs its original cleanup.
     await _removeLegacyPlaintext(LocalDatabase.messagesBoxName,
-        RegExp(r'^m\|[A-Za-z0-9_-]{16}\|r[A-Za-z0-9_-]{22}$'),
+        RegExp(r'^m\|(?:primary|[A-Za-z0-9_-]{16})\|r[A-Za-z0-9_-]{22}$'),
         allowLegacyAux: true);
     await _removeLegacyPlaintext(
         LocalDatabase.identitiesBoxName, RegExp(r'^r\|[A-Za-z0-9_-]{16}$'));

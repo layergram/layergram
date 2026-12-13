@@ -126,7 +126,7 @@ void main() {
   });
 
   test(
-      'large text and images share envelopes, explicit reset is limited to one owner',
+      'large text and images share envelopes, history reset is limited to one active key',
       () async {
     final repo = await open(primary);
     await repo.add(message.copyWith(text: body));
@@ -140,8 +140,12 @@ void main() {
     final other = await open(primary, other: true);
     expect(await other.getAllMessages(), isEmpty);
     await other.add(message);
+    final before = box.length;
     await restored.clearAll();
-    expect(box.length, 1);
+    expect(box.length, before - 1);
+    expect((await (await open(alternate)).getAllMessages()).single.imageBody,
+        body);
+    expect(await (await open(primary)).getAllMessages(), isEmpty);
     expect(
         (await (await open(primary, other: true)).getAllMessages()).single.text,
         'secret');

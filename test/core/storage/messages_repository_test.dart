@@ -329,9 +329,7 @@ void main() {
       passView.dispose();
     });
 
-    test(
-        'clearAll removes all message records for the active opaque scope across key domains',
-        () async {
+    test('clearAll removes only the authenticated message domain', () async {
       final originalKey = await deriveStorageKey('orig');
       final passKey = await deriveStorageKey('pass');
       final box = Hive.box<Map>(LocalDatabase.messagesBoxName);
@@ -411,7 +409,7 @@ void main() {
       final remainingKeys = box.keys.cast<String>().toList();
       expect(
         remainingKeys.where((k) => k.startsWith('m|opaque-scope-alpha|')),
-        isEmpty,
+        hasLength(1),
       );
       expect(
         remainingKeys.where((k) => k.startsWith('m|opaque-scope-beta|')).length,

@@ -11,10 +11,11 @@ import '../crypto/sealed_map_cipher.dart';
 
 typedef ArchiveLocation = ({String root, List<String> pieces});
 
-/// Routing is independent of the effective message key. This allows an
-/// explicit scope reset to remove even locked records without listing profiles.
+/// New production addresses require both the effective message key and
+/// installation routing material. Owner-only addresses remain readable.
 class MessageArchive {
-  MessageArchive(this.box, this.scope, this.routingKey);
+  MessageArchive(this.box, this.scope, this.routingKey, this._messageKey);
+  final SecretKeyData _messageKey;
   final Box<Map> box;
   final String scope;
   final Uint8List? routingKey;
@@ -29,38 +30,66 @@ class MessageArchive {
   String _randomId() =>
       'r${_encode(List.generate(16, (_) => _random.nextInt(256)))}';
 
-  String _address(String id) {
+  // Extract a separate addressing key with the installation routing secret
+  // as salt. Never use the archive AES key directly as a MAC key.
+  crypto.Digest _tag(String input) {
+    final material = Uint8List.fromList(crypto.Hmac(crypto.sha256, routingKey!)
+        .convert(_messageKey.bytes)
+        .bytes);
+    try {
+      return crypto.Hmac(crypto.sha256, material).convert(utf8.encode(input));
+    } finally {
+      material.fillRange(0, material.length, 0);
+    }
+  }
+
+  String _address(String id, {bool legacy = false}) {
     final key = routingKey;
     if (key == null) return '$_prefix$id';
-    final tag = crypto.Hmac(crypto.sha256, key).convert(utf8.encode(id));
+    final tag = legacy
+        ? crypto.Hmac(crypto.sha256, key).convert(utf8.encode(id))
+        : _tag('layergram-message-address-v2|$scope|$id');
     return 'm|${_encode(tag.bytes.take(12).toList())}|$id';
   }
 
-  bool owns(dynamic address) {
+  bool _ownerAddress(String address) =>
+      routingKey != null &&
+      address.length == 42 &&
+      address[18] == '|' &&
+      address == _address(address.substring(19), legacy: true);
+
+  bool _candidate(dynamic address) {
     if (address is! String || !address.startsWith('m|')) return false;
     if (address.startsWith(_prefix)) return true;
     return routingKey != null &&
         address.length == 42 &&
         address[18] == '|' &&
-        address == _address(address.substring(19));
+        (address == _address(address.substring(19)) || _ownerAddress(address));
   }
 
-  String _piece(String seed, int index) {
+  String _piece(String seed, int index, {bool legacy = false}) {
     final hash = crypto.sha256.convert(utf8.encode('$seed|$index'));
-    return _address('r${_encode(hash.bytes.take(16).toList())}');
+    return _address('r${_encode(hash.bytes.take(16).toList())}',
+        legacy: legacy);
   }
 
   Uint8List _aad(String root, String seed) =>
       utf8.encode('layergram-archive-v1|$root|$seed');
 
   List<String> roots() =>
-      box.keys.where(owns).cast<String>().toList(growable: false);
+      box.keys.where(_candidate).cast<String>().toList(growable: false);
 
   Future<({ArchiveLocation location, Map<String, dynamic> state})?> readCurrent(
       String root, SecretKey key) async {
     final entry = await _read(root, key);
     if (entry == null) return null;
-    final next = replacement(root);
+    // An interrupted v1 -> owner-routed upgrade can still leave two roots.
+    final previous = routingKey != null && root.startsWith(_prefix)
+        ? _previousReplacement(root)
+        : null;
+    final next = previous != null && box.containsKey(previous)
+        ? previous
+        : replacement(root);
     if (next != root && box.containsKey(next)) {
       if (await _read(next, key) == null) {
         throw StateError('Conflicting archive roots');
@@ -93,7 +122,7 @@ class MessageArchive {
     final pieces = <String>[];
     final bytes = BytesBuilder(copy: false);
     for (var i = 0; i < count; i++) {
-      final address = _piece(seed, i);
+      final address = _piece(seed, i, legacy: _ownerAddress(root));
       final value = box.get(address)?['encryptedRecord'];
       if (value is! String || value.length > 132000) {
         throw const FormatException('Missing message archive block');
@@ -214,9 +243,17 @@ class MessageArchive {
   // A crash between publishing a replacement and deleting the legacy root
   // can leave both. Only prefer the replacement after authenticating it.
   String replacement(String root) {
-    if (routingKey == null || !root.startsWith(_prefix)) return root;
+    if (routingKey == null ||
+        (!root.startsWith(_prefix) && !_ownerAddress(root))) {
+      return root;
+    }
+    final hash = _tag('layergram-message-upgrade-v2|$root');
+    return _address('r${_encode(hash.bytes.take(16).toList())}');
+  }
+
+  String _previousReplacement(String root) {
     final hash = crypto.Hmac(crypto.sha256, routingKey!)
         .convert(utf8.encode('upgrade|$root'));
-    return _address('r${_encode(hash.bytes.take(16).toList())}');
+    return _address('r${_encode(hash.bytes.take(16).toList())}', legacy: true);
   }
 }

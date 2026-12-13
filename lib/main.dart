@@ -46,6 +46,7 @@ Future<void> runLayergramApp({
       supportedLocales: AppStrings.supportedLocales,
       path: 'assets/translations',
       fallbackLocale: const Locale('en'),
+      useFallbackTranslations: true,
       child: ProviderScope(
         overrides: providerOverrides,
         child: const LayergramApp(),

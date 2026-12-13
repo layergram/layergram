@@ -23,7 +23,7 @@ class MessagesRepositoryCore {
   final List<MessageRecord> _messages = [];
   final _controller = StreamController<List<MessageRecord>>.broadcast();
 
-  SecretKey? _storageKey;
+  SecretKeyData? _storageKey;
   String? _scopeToken;
   Future<void> _loadFuture = Future.value();
   Future<void> _operationTail = Future.value();
@@ -32,7 +32,7 @@ class MessagesRepositoryCore {
   ArchiveLocation? _visibleLocation;
   Uint8List? _routingKey;
   MessageArchive get _archive =>
-      MessageArchive(_box, _scopeToken!, _routingKey);
+      MessageArchive(_box, _scopeToken!, _routingKey, _storageKey!);
   int _contextLeaseRevision = 0;
   bool _contextLeaseAdmissionReady = false;
   Completer<void> _contextReady = Completer<void>();
@@ -356,18 +356,26 @@ class MessagesRepositoryCore {
         return true;
       });
 
-  Future<void> clearAll() => _serialized(() async {
+  /// Delete authenticated history only. A scope prefix is not proof of
+  /// ownership and may contain protocol state or another passphrase domain.
+  Future<void> clearAll({MessagesRepositoryContextLease? lease}) =>
+      _serialized(() async {
+        await _ensureLoaded();
+        if (lease != null) {
+          _validateContextLease(lease);
+        } else {
+          _ensureContextLeaseAdmissible();
+        }
+        final archive = _archive;
+        final owned = <String>[];
+        for (final root in archive.roots()) {
+          final entry = await archive.readCurrent(root, _storageKey!);
+          if (entry != null) owned.addAll([root, ...entry.location.pieces]);
+        }
+        if (lease != null) _validateContextLease(lease);
+        await _box.deleteAll(owned);
         _messages.clear();
         _visibleLocation = null;
-        if (!_hasScope) {
-          _controller.add(const []);
-          return;
-        }
-
-        final keysToDelete = _box.keys.where(_archive.owns).toList();
-        for (final key in keysToDelete) {
-          await _box.delete(key);
-        }
         _controller.add(const []);
       });
 
@@ -549,6 +557,9 @@ class MessagesRepositoryCore {
     }
   }
 
+  void checkContextLease(MessagesRepositoryContextLease lease) =>
+      _validateContextLease(lease);
+
   void _validateContextLease(MessagesRepositoryContextLease lease) {
     if (_disposeRequested) {
       throw StateError('MessagesRepository is disposed');
@@ -650,57 +661,51 @@ class MessagesRepositoryCore {
           );
         }
 
-        final archive = MessageArchive(
-            _box,
-            effectiveScopeToken!,
-            messageRoutingKey ??
-                (effectiveScopeToken == _scopeToken ? _routingKey : null));
-        for (final boxKey in archive.roots()) {
-          Map<String, dynamic>? decrypted;
-          SecretKey? matchingKey;
-          ArchiveLocation? location;
-          for (final candidateKey in candidateKeys) {
-            final entry = await archive.readCurrent(boxKey, candidateKey);
-            if (entry != null) {
-              decrypted = entry.state;
-              location = entry.location;
-              matchingKey = candidateKey;
-              break;
-            }
-          }
-          final rawMessages = decrypted?['messages'];
-          if (decrypted == null ||
-              matchingKey == null ||
-              rawMessages is! List) {
-            continue;
-          }
+        for (final candidateKey in candidateKeys) {
+          final matchingKey = (await _detachStorageKey(candidateKey))!;
+          try {
+            final archive = MessageArchive(
+                _box,
+                effectiveScopeToken!,
+                messageRoutingKey ??
+                    (effectiveScopeToken == _scopeToken ? _routingKey : null),
+                matchingKey);
+            for (final boxKey in archive.roots()) {
+              final entry = await archive.readCurrent(boxKey, matchingKey);
+              if (entry == null) continue;
+              final location = entry.location;
+              final decrypted = entry.state;
+              final rawMessages = decrypted['messages'] as List;
+              final sanitizedMessages = <Map<String, dynamic>>[];
+              var valid = true;
+              var changed = false;
+              for (final rawMessage in rawMessages) {
+                if (rawMessage is! Map) {
+                  valid = false;
+                  break;
+                }
+                try {
+                  final message = MessageRecord.fromMap(rawMessage);
+                  final sanitized =
+                      message.text != null && message.ciphertextBase64 != null
+                          ? message.copyWith(clearText: true)
+                          : message;
+                  changed = changed || sanitized.text != message.text;
+                  sanitizedMessages.add(sanitized.toMap());
+                } catch (_) {
+                  valid = false;
+                  break;
+                }
+              }
+              if (!valid || !changed) continue;
 
-          final sanitizedMessages = <Map<String, dynamic>>[];
-          var valid = true;
-          var changed = false;
-          for (final rawMessage in rawMessages) {
-            if (rawMessage is! Map) {
-              valid = false;
-              break;
+              final sanitizedState = Map<String, dynamic>.from(decrypted)
+                ..['messages'] = sanitizedMessages;
+              await archive.write(sanitizedState, matchingKey, location);
             }
-            try {
-              final message = MessageRecord.fromMap(rawMessage);
-              final sanitized =
-                  message.text != null && message.ciphertextBase64 != null
-                      ? message.copyWith(clearText: true)
-                      : message;
-              changed = changed || sanitized.text != message.text;
-              sanitizedMessages.add(sanitized.toMap());
-            } catch (_) {
-              valid = false;
-              break;
-            }
+          } finally {
+            matchingKey.destroy();
           }
-          if (!valid || !changed) continue;
-
-          final sanitizedState = Map<String, dynamic>.from(decrypted)
-            ..['messages'] = sanitizedMessages;
-          await archive.write(sanitizedState, matchingKey, location);
         }
 
         if (_scopeToken == effectiveScopeToken) {

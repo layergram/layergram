@@ -640,6 +640,8 @@ void _traceKeyboardRuntimeStage(String stage) {
   }
 }
 
+final identityRemovalInProgressProvider = StateProvider<bool>((_) => false);
+
 /// Restored v3 application runtime for the currently effective identity.
 ///
 /// Production v3 activation still returns early until an identity and its
@@ -648,6 +650,7 @@ void _traceKeyboardRuntimeStage(String stage) {
 final v3ApplicationSessionRuntimeProvider =
     FutureProvider<V3ApplicationSessionRuntime?>((ref) async {
   _traceKeyboardRuntimeStage('runtimeProviderBegin');
+  if (ref.watch(identityRemovalInProgressProvider)) return null;
   if (!ref.watch(protocolV3MessagingEnabledProvider)) return null;
 
   final lockStateReady = ref.watch(appLockStateReadyProvider);

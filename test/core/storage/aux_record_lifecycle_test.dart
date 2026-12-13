@@ -59,6 +59,34 @@ void main() {
     await box.clear();
   });
 
+  test(
+      'production scopes read previous addresses and isolate new auxiliary domains',
+      () async {
+    const scope = 'abcdefghijklmnop';
+    final aux = await buildRepo(scope: scope);
+    final old = await aux.write(payload: {'kind': 'checkpoint', 'revision': 1});
+    final current = box.keys.single as String;
+    expect(current, isNot(startsWith('m|$scope|')));
+    final legacy = 'm|$scope|${old.storageId}';
+    await box.put(legacy, box.get(current)!);
+    await box.delete(current);
+    final reopened = await buildRepo(scope: scope);
+    expect(
+        (await reopened.read(
+            storageId: old.storageId, recordId: old.recordId))?['revision'],
+        1);
+    final next = await reopened.update(
+        oldStorageId: old.storageId,
+        newPayload: {'kind': 'checkpoint', 'revision': 2});
+    final alternate =
+        await buildRepo(scope: scope, auxKey: SecretKey(Uint8List(32)));
+    expect(alternate.getAllAuxRecordIds(), isEmpty);
+    await alternate.write(payload: {'kind': 'checkpoint', 'revision': 3});
+    expect(reopened.getAllAuxRecordIds().keys, [next.storageId]);
+    await reopened.clearAll();
+    expect(alternate.getAllAuxRecordIds(), hasLength(1));
+  });
+
   for (final operation in ['add', 'delete', 'delete-chat']) {
     test('chat $operation cannot resurrect custody or roll back imported FS',
         () async {

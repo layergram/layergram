@@ -282,6 +282,15 @@ void main() {
       expect(stored, hasLength(1));
       expect(await bobBridge.loadPlaintext(stored.single.id),
           'La risposta deve apparire nella chat');
+      await bobRuntime.clearProjectedHistory(
+          messagesRepository: bobMessages,
+          lease: await bobMessages.acquireContextLease(),
+          keyTag: 'bob-primary');
+      expect(await bobMessages.getAllMessages(), isEmpty);
+      await bobRuntime.reconcileMessageRepository(
+          messagesRepository: bobMessages, keyTag: 'bob-primary');
+      expect(await bobMessages.getAllMessages(), isEmpty);
+      expect(await bobBridge.loadPlaintext(stored.single.id), isNull);
     } finally {
       aliceMessages.dispose();
       bobMessages.dispose();

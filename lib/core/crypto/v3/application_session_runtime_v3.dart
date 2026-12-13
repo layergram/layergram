@@ -1864,6 +1864,40 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
     });
   }
 
+  /// Serialize history erasure with receives. Reconcile first so an
+  /// interrupted projection cannot resurrect a committed application record.
+  /// The session, replay state and pending protocol work remain intact.
+  Future<void> clearProjectedHistory({
+    required MessagesRepositoryCore messagesRepository,
+    required MessagesRepositoryContextLease lease,
+    required String keyTag,
+  }) {
+    if (isEstablishedSessionOnly) {
+      _denyEstablishedSessionOnly('message repository projection');
+    }
+    return _serialized(() async {
+      final projector = await _applicationProjector(
+        messagesRepository: messagesRepository,
+        keyTag: keyTag,
+        repositoryContextLease: lease,
+      );
+      try {
+        await projector.reconcile();
+        final messages =
+            await messagesRepository.getAllMessagesInContext(lease);
+        for (final record in messages) {
+          if (!record.isV3Encrypted) continue;
+          messagesRepository.checkContextLease(lease);
+          await _scope.markProjectedMessageDeleted(messageRecordId: record.id);
+        }
+        await _scope.collectDeletedApplicationRecords();
+        await messagesRepository.clearAll(lease: lease);
+      } finally {
+        projector.close();
+      }
+    });
+  }
+
   /// Durably tombstones a v3 projection before removing chat metadata.
   Future<V3ApplicationProjectionResult> deleteProjectedMessage({
     required MessagesRepositoryCore messagesRepository,
