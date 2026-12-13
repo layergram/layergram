@@ -1076,7 +1076,7 @@ final class V3SessionCommitController {
         );
         plaintext = V3LmfAcknowledgementCodec.encode(acknowledgement);
         nonce = material.nonce;
-        return V3LmfAead.sealSingle(
+        return await V3LmfAead.sealSingle(
           metadata: metadata,
           plaintext: plaintext,
           secretKey: material.secretKey,

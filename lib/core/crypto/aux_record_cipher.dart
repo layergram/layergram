@@ -125,7 +125,7 @@ class AuxRecordCipher {
       }
 
       if (recordId == null) return null;
-      return _decryptWithRecordIdBytes(
+      return await _decryptWithRecordIdBytes(
         blob: blob,
         recordIdBytes: base64Url.decode(_padBase64Url(recordId)),
         auxStorageKey: auxStorageKey,

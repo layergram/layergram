@@ -892,7 +892,7 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
               _effectiveExcludedHandshakeIds(excludedHandshakeIds),
           createdAt: createdAt,
         );
-        return _sealOutbound(
+        return await _sealOutbound(
           outbound,
           initiatorIdentity: initiatorIdentity,
           responderIdentity: localIdentity.publicIdentity,
@@ -950,7 +950,7 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
             outboundRecord: confirmationRecord,
             restored: handoff.recovered,
           );
-          return _sealOutbound(
+          return await _sealOutbound(
             outbound,
             initiatorIdentity: localIdentity.publicIdentity,
             responderIdentity: responderIdentity,
@@ -1345,7 +1345,7 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
       final sessionId = frame.metadata.sessionId;
       try {
         if (!await _scope.hasSession(sessionId)) return null;
-        return _completedSessionForId(sessionId);
+        return await _completedSessionForId(sessionId);
       } finally {
         _wipe(sessionId);
       }
