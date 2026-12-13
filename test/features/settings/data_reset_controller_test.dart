@@ -129,11 +129,41 @@ void main() {
     expect(Hive.box<Map>(LocalDatabase.messagesBoxName).length, 1);
   });
 
+  for (final alternate in [false, true]) {
+    test(
+        'lock revokes history access without rewriting data, alternate=$alternate',
+        () async {
+      if (alternate) {
+        await toggle(true);
+        await container
+            .read(messagesRepositoryProvider)
+            .add(item.copyWith(text: 'alternate'));
+      }
+      final repo = container.read(messagesRepositoryProvider);
+      final box = Hive.box<Map>(LocalDatabase.messagesBoxName);
+      final before = box.toMap();
+      final lease = await repo.acquireContextLease();
+      container.read(appNeedsUnlockProvider.notifier).state = true;
+      await expectLater(repo.getAllMessagesInContext(lease), throwsStateError);
+      await expectLater(repo.acquireContextLease(), throwsStateError);
+      expect(await repo.getAllMessages(), isEmpty);
+      expect(box.toMap(), before);
+      container.read(appNeedsUnlockProvider.notifier).state = false;
+      await ready();
+      await expectLater(repo.getAllMessagesInContext(lease), throwsStateError);
+      final fresh = await repo.acquireContextLease();
+      expect((await repo.getAllMessagesInContext(fresh)).single.text,
+          alternate ? 'alternate' : 'original');
+      expect(box.toMap(), before);
+    });
+  }
+
   test('a lock cycle invalidates a prior confirmation', () async {
     final reset = await resets.prepare(ResetAction.installation);
     container.read(appNeedsUnlockProvider.notifier).state = true;
     container.read(appNeedsUnlockProvider.notifier).state = false;
     await expectLater(reset(), throwsStateError);
+    await ready();
     expect(
         (await container.read(messagesRepositoryProvider).getAllMessages())
             .single

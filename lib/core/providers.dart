@@ -194,18 +194,19 @@ final messagesRepositoryProvider = Provider<MessagesRepository>((ref) {
   final pendingUpdates = <Future<void>>{};
 
   Future<void> updateStorageContext(int generation) async {
-    final keyTag = ref.read(effectiveKeyTagProvider);
-    final pp = ref.read(passphraseProvider);
-    if (ownerIdentityId.isEmpty) {
+    if (ownerIdentityId.isEmpty || ref.read(appNeedsUnlockProvider)) {
       if (disposed || generation != contextGeneration) return;
       await repo.setActiveContext(scopeToken: null, storageKey: null);
       return;
     }
 
+    final keyTag = ref.read(effectiveKeyTagProvider);
+    final pp = ref.read(passphraseProvider);
     final context = await ref
         .read(localStorageSecurityProvider)
         .contextForIdentity(ownerIdentityId);
     try {
+      if (disposed || generation != contextGeneration) return;
       final scopeToken = context?.scopeToken;
 
       if (keyTag == null) {
@@ -234,7 +235,8 @@ final messagesRepositoryProvider = Provider<MessagesRepository>((ref) {
         );
         return;
       }
-      final keyBytes = Uint8List.fromList(base64Decode(privateKeyB64));
+      if (disposed || generation != contextGeneration) return;
+      final keyBytes = base64Decode(privateKeyB64);
       late final SecretKey storageKey;
       try {
         storageKey =
@@ -278,6 +280,11 @@ final messagesRepositoryProvider = Provider<MessagesRepository>((ref) {
 
   scheduleStorageContextUpdate();
 
+  // Revoke leases immediately on lock and enqueue a keyless context behind
+  // admitted writes. Unlock reopens the archive with fresh leases only.
+  ref.listen<bool>(appNeedsUnlockProvider, (_, __) {
+    scheduleStorageContextUpdate();
+  });
   ref.listen<String?>(effectiveKeyTagProvider, (_, next) {
     scheduleStorageContextUpdate();
   });
