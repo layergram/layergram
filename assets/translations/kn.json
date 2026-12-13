@@ -191,6 +191,8 @@
   "revealCover": "ಕವರ್ ತೋರಿಸಿ",
   "saveDisplayName": "ಪ್ರದರ್ಶನ ಹೆಸರನ್ನು ಉಳಿಸಿ",
   "passphrase": "ಪಾಸ್ಫ್ರೇಸ್",
+  "storageUnavailable": "ಸಂಗ್ರಹಣೆ ಲಭ್ಯವಿಲ್ಲ",
+  "passphraseGenerate": "ಯಾದೃಚ್ಛಿಕ ಪಾಸ್‌ಫ್ರೇಸ್ ರಚಿಸಿ",
   "passphraseHint": "ನಿಮ್ಮ ರಹಸ್ಯ ಪಾಸ್‌ಫ್ರೇಸ್ ಅನ್ನು ನಮೂದಿಸಿ",
   "passphraseActivate": "ಸಕ್ರಿಯಗೊಳಿಸಿ",
   "passphraseDeactivateTitle": "ಪಾಸ್‌ಫ್ರೇಸ್ ನಿಷ್ಕ್ರಿಯಗೊಳಿಸುವುದೇ?",

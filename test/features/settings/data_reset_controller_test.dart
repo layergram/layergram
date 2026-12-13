@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:layergram/ui/passphrase_button.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:layergram/l10n/app_strings.dart';
@@ -157,6 +158,72 @@ void main() {
       expect(box.toMap(), before);
     });
   }
+
+  testWidgets(
+      'generated passphrase requires confirmation and is cleared by lock',
+      (tester) async {
+    final strings =
+        jsonDecode(File('assets/translations/en.json').readAsStringSync())
+            as Map<String, dynamic>;
+    AppStrings.registerStrings({'en': strings.cast<String, String>()});
+    await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: PassphraseButton()))));
+    await tester.tap(find.byIcon(Icons.key));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.casino_outlined));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    final first = tester.widget<TextField>(fields.first);
+    expect(first.enableIMEPersonalizedLearning, false);
+    expect(first.controller!.text.length, 22);
+    expect(tester.widget<TextButton>(find.byType(TextButton).last).onPressed,
+        isNull);
+    await tester.enterText(fields.last, first.controller!.text);
+    await tester.pump();
+    expect(tester.widget<TextButton>(find.byType(TextButton).last).onPressed,
+        isNotNull);
+    container.read(appNeedsUnlockProvider.notifier).state = true;
+    await tester.pumpAndSettle();
+    expect(first.controller!.text, isEmpty);
+    expect(fields, findsOneWidget);
+    expect(tester.widget<TextField>(fields).enabled, false);
+  });
+
+  test('lock drops contacts, chat settings and cached plaintext until unlock',
+      () async {
+    final cache = container.read(fsPlaintextCacheProvider);
+    final meta = container.read(chatMetaRepositoryProvider);
+    final contacts = container.read(identitiesRepositoryProvider);
+    await contacts.waitForReadyContext();
+    await contacts.upsertRemoteIdentity(const RemoteIdentity(
+        identityId: 'remote',
+        publicKeyBase64: 'public',
+        fingerprint: 'test',
+        displayName: 'contact'));
+    await meta.saveChatSettings(
+        chatId: 'remote',
+        outputMode: 'text',
+        expiryMinutes: null,
+        deleteAfterRead: false,
+        excludeFromBackups: false);
+    expect(await meta.getChatSettings(chatId: 'remote'), isNotNull);
+    cache.put('sample', 'plain');
+    container.read(appNeedsUnlockProvider.notifier).state = true;
+    cache.put('late', 'plain');
+    expect(cache.get('sample'), isNull);
+    expect(cache.get('late'), isNull);
+    expect(await contacts.getRemoteById('remote'), isNull);
+    expect(await meta.getChatSettings(chatId: 'remote'), isNull);
+    container.read(appNeedsUnlockProvider.notifier).state = false;
+    await contacts.waitForReadyContext();
+    expect(await contacts.getRemoteById('remote'), isNotNull);
+    expect(await meta.getChatSettings(chatId: 'remote'), isNotNull);
+    cache.put('new', 'plain');
+    expect(cache.get('new'), 'plain');
+    await toggle(true);
+    expect(cache.get('new'), isNull);
+  });
 
   test('a lock cycle invalidates a prior confirmation', () async {
     final reset = await resets.prepare(ResetAction.installation);

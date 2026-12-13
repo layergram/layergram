@@ -191,6 +191,8 @@
   "revealCover": "Visa omslag",
   "saveDisplayName": "Spara visningsnamn",
   "passphrase": "Lösenfras",
+  "storageUnavailable": "Lagring är inte tillgänglig",
+  "passphraseGenerate": "Skapa en slumpmässig lösenfras",
   "passphraseHint": "Ange din hemliga lösenfras",
   "passphraseActivate": "Aktivera",
   "passphraseDeactivateTitle": "Inaktivera lösenordsfras?",

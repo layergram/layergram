@@ -191,6 +191,8 @@
   "revealCover": "نمایش پوشش",
   "saveDisplayName": "ذخیره نام نمایشی",
   "passphrase": "عبارت عبور",
+  "storageUnavailable": "فضای ذخیره‌سازی در دسترس نیست",
+  "passphraseGenerate": "ایجاد عبارت عبور تصادفی",
   "passphraseHint": "رمز عبور مخفی خود را وارد کنید",
   "passphraseActivate": "فعال کنید",
   "passphraseDeactivateTitle": "عبارت عبور غیرفعال شود؟",

@@ -191,6 +191,8 @@
   "revealCover": "Vis omslag",
   "saveDisplayName": "Lagre visningsnavn",
   "passphrase": "Passordfrase",
+  "storageUnavailable": "Lagring er utilgjengelig",
+  "passphraseGenerate": "Generer tilfeldig passfrase",
   "passphraseHint": "Skriv inn din hemmelige passordfrase",
   "passphraseActivate": "Aktiver",
   "passphraseDeactivateTitle": "Vil du deaktivere passordfrasen?",

@@ -127,6 +127,14 @@ class AuxRecordRepository {
               (_scopeToken!.length == 16 || _scopeToken == 'primary') &&
               key == _address(key.substring(19))));
 
+  /// Only for the app-owned legacy FS repository. Custody and v3 repositories
+  /// borrow keys whose lifetime is managed by their own session scopes.
+  void releaseOwnedContext() {
+    final key = _auxStorageKey;
+    setActiveContext(scopeToken: null, auxStorageKey: null);
+    key?.destroy();
+  }
+
   /// Sets the active identity context.
   ///
   /// [scopeToken] must match the same scope token used by [MessagesRepositoryCore]

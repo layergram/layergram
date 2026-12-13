@@ -191,6 +191,8 @@
   "revealCover": "কভার দেখান",
   "saveDisplayName": "প্রদর্শনের নাম সংরক্ষণ করুন",
   "passphrase": "পাসফ্রেজ",
+  "storageUnavailable": "স্টোরেজ উপলব্ধ নেই",
+  "passphraseGenerate": "এলোমেলো পাসফ্রেজ তৈরি করুন",
   "passphraseHint": "আপনার গোপন পাসফ্রেজ লিখুন",
   "passphraseActivate": "সক্রিয় করুন",
   "passphraseDeactivateTitle": "পাসফ্রেজ নিষ্ক্রিয় করবেন?",

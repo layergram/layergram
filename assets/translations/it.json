@@ -193,6 +193,8 @@
   "coreLicense": "Distribuito con licenza Apache 2.0. Consulta il file LICENSE per i dettagli.",
   "revealCover": "Mostra copertura",
   "passphrase": "Frase segreta",
+  "storageUnavailable": "Archivio non disponibile",
+  "passphraseGenerate": "Genera frase segreta casuale",
   "passphraseHint": "Inserisci la tua frase segreta",
   "passphraseActivate": "Attiva",
   "passphraseDeactivateTitle": "Disattivare la frase segreta?",

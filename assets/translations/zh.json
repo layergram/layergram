@@ -191,6 +191,8 @@
   "revealCover": "显示掩护",
   "saveDisplayName": "保存显示名称",
   "passphrase": "密码",
+  "storageUnavailable": "存储不可用",
+  "passphraseGenerate": "生成随机密码短语",
   "passphraseHint": "输入您的秘密密码",
   "passphraseActivate": "激活",
   "passphraseDeactivateTitle": "停用密码？",

@@ -191,6 +191,8 @@
   "revealCover": "Pokaż okładkę",
   "saveDisplayName": "Zapisz nazwę wyświetlaną",
   "passphrase": "Hasło",
+  "storageUnavailable": "Pamięć niedostępna",
+  "passphraseGenerate": "Wygeneruj losową frazę dostępu",
   "passphraseHint": "Wprowadź swoje tajne hasło",
   "passphraseActivate": "Aktywować",
   "passphraseDeactivateTitle": "Dezaktywować hasło?",

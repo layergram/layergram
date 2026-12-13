@@ -191,6 +191,8 @@
   "revealCover": "உறையைக் காட்டு",
   "saveDisplayName": "காட்சி பெயரை சேமிக்கவும்",
   "passphrase": "கடவுச்சொற்றொடர்",
+  "storageUnavailable": "சேமிப்பகம் கிடைக்கவில்லை",
+  "passphraseGenerate": "சீரற்ற கடவுச்சொற்றொடரை உருவாக்கு",
   "passphraseHint": "உங்கள் ரகசிய கடவுச்சொற்றொடரை உள்ளிடவும்",
   "passphraseActivate": "செயல்படுத்து",
   "passphraseDeactivateTitle": "கடவுச்சொற்றொடரை முடக்கவா?",

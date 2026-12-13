@@ -193,6 +193,8 @@
   "coreLicense": "Licensed under the Apache License 2.0. See LICENSE file for details.",
   "revealCover": "Reveal cover",
   "passphrase": "Passphrase",
+  "storageUnavailable": "Storage unavailable",
+  "passphraseGenerate": "Generate random passphrase",
   "passphraseHint": "Enter your secret passphrase",
   "passphraseActivate": "Activate",
   "passphraseDeactivateTitle": "Deactivate passphrase?",

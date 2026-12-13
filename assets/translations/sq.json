@@ -191,6 +191,8 @@
   "revealCover": "Trego mbulesën",
   "saveDisplayName": "Ruaj emrin e shfaqur",
   "passphrase": "Fjalëkalimi",
+  "storageUnavailable": "Hapësira ruajtëse nuk është e disponueshme",
+  "passphraseGenerate": "Gjenero frazëkalim të rastësishëm",
   "passphraseHint": "Futni frazën tuaj sekrete",
   "passphraseActivate": "Aktivizoni",
   "passphraseDeactivateTitle": "Të çaktivizohet fraza e kalimit?",

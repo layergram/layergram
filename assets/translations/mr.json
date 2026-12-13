@@ -191,6 +191,8 @@
   "revealCover": "कव्हर दाखवा",
   "saveDisplayName": "प्रदर्शन नाव जतन करा",
   "passphrase": "सांकेतिक वाक्यांश",
+  "storageUnavailable": "स्टोरेज उपलब्ध नाही",
+  "passphraseGenerate": "यादृच्छिक पासफ्रेज तयार करा",
   "passphraseHint": "तुमचा गुप्त सांकेतिक वाक्यांश प्रविष्ट करा",
   "passphraseActivate": "सक्रिय करा",
   "passphraseDeactivateTitle": "सांकेतिक वाक्यांश निष्क्रिय करायचा?",

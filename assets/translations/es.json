@@ -191,6 +191,8 @@
   "revealCover": "Mostrar cubierta",
   "saveDisplayName": "Guardar nombre para mostrar",
   "passphrase": "frase de contraseña",
+  "storageUnavailable": "Almacenamiento no disponible",
+  "passphraseGenerate": "Generar frase de contraseña aleatoria",
   "passphraseHint": "Ingrese su contraseña secreta",
   "passphraseActivate": "Activar",
   "passphraseDeactivateTitle": "¿Desactivar frase de contraseña?",

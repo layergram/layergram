@@ -191,6 +191,8 @@
   "revealCover": "ሽፋን አሳይ",
   "saveDisplayName": "የማሳያ ስም አስቀምጥ",
   "passphrase": "የይለፍ ሐረግ",
+  "storageUnavailable": "ማከማቻው አይገኝም",
+  "passphraseGenerate": "የዘፈቀደ የይለፍ ሐረግ ፍጠር",
   "passphraseHint": "ሚስጥራዊ የይለፍ ሐረግዎን ያስገቡ",
   "passphraseActivate": "አግብር",
   "passphraseDeactivateTitle": "የይለፍ ሐረግ ይቦዝን?",

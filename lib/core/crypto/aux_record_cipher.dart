@@ -72,16 +72,24 @@ class AuxRecordCipher {
     final recordIdBytes = base64Url.decode(_padBase64Url(recordId));
 
     final encKey = await _deriveRecordKey(auxStorageKey, recordIdBytes);
-    final nonce = await _deriveRecordNonce(auxStorageKey, recordIdBytes);
+    late final SecretBox box;
+    late final List<int> nonce;
+    try {
+      nonce = await _deriveRecordNonce(auxStorageKey, recordIdBytes);
+      final paddedJson = _padPayload(jsonEncode(payload));
 
-    final paddedJson = _padPayload(jsonEncode(payload));
-
-    final box = await _algo.encrypt(
-      paddedJson,
-      secretKey: encKey,
-      nonce: nonce,
-    );
-
+      try {
+        box = await _algo.encrypt(
+          paddedJson,
+          secretKey: encKey,
+          nonce: nonce,
+        );
+      } finally {
+        paddedJson.fillRange(0, paddedJson.length, 0);
+      }
+    } finally {
+      encKey.destroy();
+    }
     final blob = Uint8List.fromList([
       ...recordIdBytes,
       ...nonce,
@@ -161,7 +169,6 @@ class AuxRecordCipher {
     required SecretKey auxStorageKey,
     required bool embeddedRecordId,
   }) async {
-    final encKey = await _deriveRecordKey(auxStorageKey, recordIdBytes);
     final nonce = await _deriveRecordNonce(auxStorageKey, recordIdBytes);
 
     final offset = embeddedRecordId ? _recordIdLength : 0;
@@ -176,12 +183,22 @@ class AuxRecordCipher {
     if (!_listEquals(storedNonce, nonce)) return null;
 
     final box = SecretBox(cipher, nonce: storedNonce, mac: mac);
-    final clear = await _algo.decrypt(box, secretKey: encKey);
-
-    final unpaddedJson = _stripPadding(clear);
-    final decoded = jsonDecode(utf8.decode(unpaddedJson));
-    if (decoded is! Map) return null;
-    return decoded.cast<String, dynamic>();
+    final encKey = await _deriveRecordKey(auxStorageKey, recordIdBytes);
+    late final List<int> clear;
+    try {
+      clear = await _algo.decrypt(box, secretKey: encKey);
+    } finally {
+      encKey.destroy();
+    }
+    try {
+      final delimiter = clear.indexOf(0);
+      final decoded = jsonDecode(utf8.decoder
+          .convert(clear, 0, delimiter < 0 ? clear.length : delimiter));
+      if (decoded is! Map) return null;
+      return decoded.cast<String, dynamic>();
+    } finally {
+      clear.fillRange(0, clear.length, 0);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -218,21 +235,18 @@ class AuxRecordCipher {
   /// The delimiter allows [_stripPadding] to locate the end of the actual JSON.
   static Uint8List _padPayload(String json) {
     final jsonBytes = utf8.encode(json);
-    final targetSize = pickPaddingTarget(jsonBytes.length);
-    final paddingSize =
-        targetSize - jsonBytes.length - 1; // 1 byte for delimiter
-    final padding = Uint8List(paddingSize > 0 ? paddingSize : 0);
-    for (var i = 0; i < padding.length; i++) {
-      padding[i] = _rng.nextInt(256);
+    try {
+      final target = pickPaddingTarget(jsonBytes.length);
+      final padded =
+          Uint8List(target > jsonBytes.length ? target : jsonBytes.length + 1);
+      for (var i = jsonBytes.length + 1; i < padded.length; i++) {
+        padded[i] = _rng.nextInt(256);
+      }
+      padded.setAll(0, jsonBytes);
+      return padded;
+    } finally {
+      jsonBytes.fillRange(0, jsonBytes.length, 0);
     }
-    return Uint8List.fromList([...jsonBytes, 0x00, ...padding]);
-  }
-
-  /// Strips padding added by [_padPayload], returning the original JSON bytes.
-  static Uint8List _stripPadding(List<int> padded) {
-    final delimIndex = padded.indexOf(0x00);
-    if (delimIndex < 0) return Uint8List.fromList(padded);
-    return Uint8List.fromList(padded.sublist(0, delimIndex));
   }
 
   /// Picks a random padded target size in bytes from four size buckets.

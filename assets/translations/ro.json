@@ -191,6 +191,8 @@
   "revealCover": "Arată acoperirea",
   "saveDisplayName": "Salvați numele afișat",
   "passphrase": "Fraza de acces",
+  "storageUnavailable": "Stocare indisponibilă",
+  "passphraseGenerate": "Generează o frază de acces aleatorie",
   "passphraseHint": "Introduceți expresia de acces secretă",
   "passphraseActivate": "Activa",
   "passphraseDeactivateTitle": "Dezactivați expresia de acces?",

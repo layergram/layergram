@@ -191,6 +191,8 @@
   "revealCover": "Révéler la couverture",
   "saveDisplayName": "Enregistrer le nom d'affichage",
   "passphrase": "Phrase secrète",
+  "storageUnavailable": "Stockage indisponible",
+  "passphraseGenerate": "Générer une phrase secrète aléatoire",
   "passphraseHint": "Entrez votre phrase secrète",
   "passphraseActivate": "Activer",
   "passphraseDeactivateTitle": "Désactiver la phrase secrète ?",

@@ -111,7 +111,7 @@ final identitiesRepositoryProvider = Provider<IdentitiesRepository>((ref) {
 
   Future<void> updateStorageContext(int generation) async {
     final identityId = ref.read(activeIdentityIdProvider) ?? '';
-    if (identityId.isEmpty) {
+    if (identityId.isEmpty || ref.read(appNeedsUnlockProvider)) {
       if (disposed || generation != contextGeneration) return;
       await repo.setActiveContext(
         scopeToken: null,
@@ -168,6 +168,9 @@ final identitiesRepositoryProvider = Provider<IdentitiesRepository>((ref) {
   }
 
   scheduleStorageContextUpdate();
+  ref.listen<bool>(appNeedsUnlockProvider, (_, __) {
+    scheduleStorageContextUpdate();
+  });
   ref.listen<IdentityId?>(activeIdentityIdProvider, (_, __) {
     scheduleStorageContextUpdate();
   });
@@ -316,7 +319,7 @@ final chatMetaRepositoryProvider = Provider<ChatMetaRepository>((ref) {
 
   Future<void> updateStorageContext(int generation) async {
     final activeId = ref.read(activeIdentityIdProvider) ?? '';
-    if (activeId.isEmpty) {
+    if (activeId.isEmpty || ref.read(appNeedsUnlockProvider)) {
       if (disposed || generation != contextGeneration) return;
       await repo.setActiveContext(scopeToken: null, encryptionKey: null);
       return;
@@ -349,6 +352,9 @@ final chatMetaRepositoryProvider = Provider<ChatMetaRepository>((ref) {
   }
 
   scheduleStorageContextUpdate();
+  ref.listen<bool>(appNeedsUnlockProvider, (_, __) {
+    scheduleStorageContextUpdate();
+  });
   ref.listen<IdentityId?>(activeIdentityIdProvider, (_, __) {
     scheduleStorageContextUpdate();
   });
@@ -831,8 +837,16 @@ final fsDowngradeDetectorProvider =
     Provider<FsDowngradeDetector>((_) => FsDowngradeDetector());
 
 /// In-memory plaintext cache for FS-decrypted messages (§12.3).
-final fsPlaintextCacheProvider =
-    Provider<FsPlaintextCache>((_) => FsPlaintextCache());
+final fsPlaintextCacheProvider = Provider<FsPlaintextCache>((ref) {
+  final cache = FsPlaintextCache()..setLocked(ref.read(appNeedsUnlockProvider));
+  ref.listen<bool>(appNeedsUnlockProvider, (_, locked) {
+    cache.setLocked(locked);
+  });
+  ref.listen(activeIdentityIdProvider, (_, __) => cache.wipe());
+  ref.listen(passphraseProvider, (_, __) => cache.wipe());
+  ref.onDispose(cache.wipe);
+  return cache;
+});
 
 /// Per-contact [FsSessionManager] instances, keyed by contactId.
 ///
@@ -938,8 +952,14 @@ final fsStateForContactProvider =
 /// [AuxRecordRepository] singleton for persisting sealed auxiliary records.
 ///
 /// Used by FS state persistence and other auxiliary data storage.
-final auxRecordRepositoryProvider =
-    Provider<AuxRecordRepository>((_) => AuxRecordRepository());
+final auxRecordRepositoryProvider = Provider<AuxRecordRepository>((ref) {
+  final repository = AuxRecordRepository();
+  ref.listen<bool>(appNeedsUnlockProvider, (_, locked) {
+    if (locked) repository.releaseOwnedContext();
+  });
+  ref.onDispose(repository.releaseOwnedContext);
+  return repository;
+});
 
 /// [FsStatePersistenceService] singleton for persisting FS contact security state.
 ///
@@ -973,7 +993,10 @@ final fsRatchetPersistenceServiceProvider =
 /// Key: sessionId → RatchetState
 /// This is populated at app startup and updated when sessions are created.
 final fsRatchetStateCacheProvider =
-    StateProvider<Map<String, RatchetState>>((_) => {});
+    StateProvider<Map<String, RatchetState>>((ref) {
+  ref.watch(appNeedsUnlockProvider);
+  return {};
+});
 
 /// [FsPlaintextPersistenceService] singleton for persisting FS-decrypted
 /// plaintext as encrypted auxiliary records (§12.3).

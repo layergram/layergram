@@ -191,6 +191,8 @@
   "revealCover": "커버 표시",
   "saveDisplayName": "표시 이름 저장",
   "passphrase": "암호",
+  "storageUnavailable": "저장소를 사용할 수 없습니다",
+  "passphraseGenerate": "무작위 암호 문구 생성",
   "passphraseHint": "비밀 암호를 입력하세요",
   "passphraseActivate": "활성화",
   "passphraseDeactivateTitle": "암호를 비활성화하시겠습니까?",

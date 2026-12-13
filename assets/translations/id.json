@@ -191,6 +191,8 @@
   "revealCover": "Tampilkan sampul",
   "saveDisplayName": "Simpan nama tampilan",
   "passphrase": "Frasa sandi",
+  "storageUnavailable": "Penyimpanan tidak tersedia",
+  "passphraseGenerate": "Buat frasa sandi acak",
   "passphraseHint": "Masukkan frasa sandi rahasia Anda",
   "passphraseActivate": "Mengaktifkan",
   "passphraseDeactivateTitle": "Nonaktifkan frasa sandi?",

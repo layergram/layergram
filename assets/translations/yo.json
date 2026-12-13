@@ -191,6 +191,8 @@
   "revealCover": "Fi ibora han",
   "saveDisplayName": "Fi orukọ ifihan pamọ",
   "passphrase": "Ọrọ igbaniwọle",
+  "storageUnavailable": "Ibi ìpamọ́ kò sí ní àrọ́wọ́tó",
+  "passphraseGenerate": "Ṣẹ̀dá gbólóhùn aṣínà láìròtẹ́lẹ̀",
   "passphraseHint": "Tẹ ọrọ igbaniwọle asiri rẹ sii",
   "passphraseActivate": "Mu ṣiṣẹ",
   "passphraseDeactivateTitle": "Muu maṣiṣẹ ọrọ igbaniwọle bi?",

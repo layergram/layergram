@@ -191,6 +191,8 @@
   "revealCover": "Показать обложку",
   "saveDisplayName": "Сохранить отображаемое имя",
   "passphrase": "Парольная фраза",
+  "storageUnavailable": "Хранилище недоступно",
+  "passphraseGenerate": "Создать случайную парольную фразу",
   "passphraseHint": "Введите секретную фразу-пароль",
   "passphraseActivate": "Активировать",
   "passphraseDeactivateTitle": "Деактивировать парольную фразу?",

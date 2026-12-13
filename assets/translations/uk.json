@@ -191,6 +191,8 @@
   "revealCover": "Показать обложку",
   "saveDisplayName": "Зберегти відображуване ім'я",
   "passphrase": "Парольна фраза",
+  "storageUnavailable": "Сховище недоступне",
+  "passphraseGenerate": "Створити випадкову парольну фразу",
   "passphraseHint": "Введіть секретну парольну фразу",
   "passphraseActivate": "активувати",
   "passphraseDeactivateTitle": "Дезактивувати парольну фразу?",

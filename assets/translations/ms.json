@@ -191,6 +191,8 @@
   "revealCover": "Tunjuk liputan",
   "saveDisplayName": "Simpan nama paparan",
   "passphrase": "Ungkapan laluan",
+  "storageUnavailable": "Storan tidak tersedia",
+  "passphraseGenerate": "Jana frasa laluan rawak",
   "passphraseHint": "Masukkan frasa laluan rahsia anda",
   "passphraseActivate": "Aktifkan",
   "passphraseDeactivateTitle": "Nyahaktifkan frasa laluan?",

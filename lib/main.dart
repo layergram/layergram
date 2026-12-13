@@ -14,6 +14,8 @@
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'utils/app_platform.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app.dart';
@@ -32,27 +34,82 @@ Future<void> runLayergramApp({
   WidgetsFlutterBinding.ensureInitialized();
   LayergramLicenseRegistry.register();
   await EasyLocalization.ensureInitialized();
+  Future<void> start() async {
+    bool ready = false;
+    try {
+      await _prepareStorage();
+      ready = true;
+    } catch (_) {
+      // Never log plugin exceptions (which can include storage values).
+    }
+    runApp(
+      EasyLocalization(
+        supportedLocales: AppStrings.supportedLocales,
+        path: 'assets/translations',
+        fallbackLocale: const Locale('en'),
+        useFallbackTranslations: true,
+        child: !ready
+            ? _StorageRetry(retry: start)
+            : ProviderScope(
+                overrides: providerOverrides,
+                child: const LayergramApp(),
+              ),
+      ),
+    );
+  }
+
+  await start();
+}
+
+Future<void> _prepareStorage() async {
   final secureStorage = SecureStorageService();
   await IosInstallationBoundary.prepareForCurrentPlatform(secureStorage);
   await LocalDatabase.init();
+  if (AppPlatform.isIOS) {
+    await const MethodChannel('layergram/local_storage')
+        .invokeMethod<void>('excludeFromBackup');
+  }
   final localIdentityVault = LocalIdentityVault(secureStorage: secureStorage);
   final localStorageSecurity = LocalStorageSecurityService(
     secureStorage: secureStorage,
     localIdentityVault: localIdentityVault,
   );
   await localStorageSecurity.ensureCurrentLayout();
-  runApp(
-    EasyLocalization(
-      supportedLocales: AppStrings.supportedLocales,
-      path: 'assets/translations',
-      fallbackLocale: const Locale('en'),
-      useFallbackTranslations: true,
-      child: ProviderScope(
-        overrides: providerOverrides,
-        child: const LayergramApp(),
-      ),
-    ),
-  );
+}
+
+class _StorageRetry extends StatefulWidget {
+  const _StorageRetry({required this.retry});
+  final Future<void> Function() retry;
+  @override
+  State<_StorageRetry> createState() => _StorageRetryState();
+}
+
+class _StorageRetryState extends State<_StorageRetry> {
+  bool busy = false;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        locale: context.locale,
+        supportedLocales: context.supportedLocales,
+        localizationsDelegates: context.localizationDelegates,
+        home: Scaffold(
+            body: Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.lock_outline),
+          Text(context.tr('storageUnavailable')),
+          FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setState(() => busy = true);
+                      try {
+                        await widget.retry();
+                      } finally {
+                        if (mounted) setState(() => busy = false);
+                      }
+                    },
+              child: Text(context.tr('retry'))),
+        ]))),
+      );
 }
 
 void main() async {

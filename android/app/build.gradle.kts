@@ -42,7 +42,7 @@ plugins {
 dependencies {
     // Flutter tooling already supplies Guava at runtime in these variants.
     // CameraX exposes ListenableFuture, whose standalone jar is empty there.
-    for (variant in listOf("debug", "profile")) {
+    for (variant in listOf("debug", "profile", "testDebug", "testProfile")) {
         add("${variant}CompileOnly", "com.google.guava:guava:28.1-android") {
             isTransitive = false
         }

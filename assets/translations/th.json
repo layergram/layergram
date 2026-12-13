@@ -191,6 +191,8 @@
   "revealCover": "แสดงปก",
   "saveDisplayName": "บันทึกชื่อที่แสดง",
   "passphrase": "ข้อความรหัสผ่าน",
+  "storageUnavailable": "ไม่สามารถเข้าถึงพื้นที่จัดเก็บได้",
+  "passphraseGenerate": "สร้างวลีรหัสผ่านแบบสุ่ม",
   "passphraseHint": "ป้อนรหัสผ่านลับของคุณ",
   "passphraseActivate": "เปิดใช้งาน",
   "passphraseDeactivateTitle": "ปิดการใช้งานข้อความรหัสผ่าน?",

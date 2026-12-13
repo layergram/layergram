@@ -12,11 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class SecureStorageService {
   SecureStorageService()
-      : _storage = const FlutterSecureStorage(iOptions: _iosAppStorage);
+      : _storage = const FlutterSecureStorage(
+            iOptions: _iosAppStorage,
+            aOptions:
+                AndroidOptions(resetOnError: false, migrateWithBackup: true));
 
   // The default application Keychain access group, with a non-null service.
   // Do not widen fresh-install cleanup to shared keyboard/App Group services.
@@ -24,13 +28,34 @@ class SecureStorageService {
     accountName: AppleOptions.defaultAccountName,
   );
 
+  static const _deviceOnly = IOSOptions(
+    accountName: AppleOptions.defaultAccountName,
+    accessibility: KeychainAccessibility.unlocked_this_device,
+  );
+
+  bool _isPrivateRoot(String key) =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      (key == 'layergram_db_master_key_v2' ||
+          key == 'layergram_local_identity_v2');
+
   final FlutterSecureStorage _storage;
 
-  Future<void> write(String key, String value) {
+  Future<void> write(String key, String value) async {
+    // Changing the accessibility predicate can hide an existing item from
+    // the plugin's update query. Never delete/reinsert a legacy root.
+    if (_isPrivateRoot(key) &&
+        await _storage.read(key: key, iOptions: _iosAppStorage) == null) {
+      return _storage.write(key: key, value: value, iOptions: _deviceOnly);
+    }
     return _storage.write(key: key, value: value);
   }
 
-  Future<String?> read(String key) {
+  Future<String?> read(String key) async {
+    if (_isPrivateRoot(key)) {
+      final current = await _storage.read(key: key, iOptions: _deviceOnly);
+      if (current != null) return current;
+    }
     return _storage.read(key: key);
   }
 

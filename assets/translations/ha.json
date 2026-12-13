@@ -191,6 +191,8 @@
   "revealCover": "Nuna rufi",
   "saveDisplayName": "Ajiye sunan nuni",
   "passphrase": "Kalmar wucewa",
+  "storageUnavailable": "Ba a samun ma’ajiya",
+  "passphraseGenerate": "Ƙirƙiri kalmar sirri ta bazata",
   "passphraseHint": "Shigar da kalmar sirri ta sirri",
   "passphraseActivate": "Kunna",
   "passphraseDeactivateTitle": "Kashe kalmar wucewa?",

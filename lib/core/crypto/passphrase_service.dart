@@ -15,7 +15,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:bip39/bip39.dart' as bip39;
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,9 +96,7 @@ class PassphraseNotifier extends StateNotifier<PassphraseState> {
         SeedService.preferredIdentityDerivationVersion,
     String displayName = '',
   }) async {
-    final seedHex =
-        bip39.mnemonicToSeedHex(mnemonic.trim(), passphrase: passphrase);
-    final seed = Uint8List.fromList(_hexToBytes(seedHex));
+    final seed = _seedService.mnemonicToSeed(mnemonic, passphrase: passphrase);
     Uint8List? privateKey;
     Uint8List? pubBytes;
     try {
@@ -182,13 +179,5 @@ class PassphraseNotifier extends StateNotifier<PassphraseState> {
   /// Convenience: compute keyTag from a base64-encoded public key string.
   static String computeKeyTagFromBase64(String publicKeyBase64) {
     return computeKeyTag(Uint8List.fromList(base64Decode(publicKeyBase64)));
-  }
-
-  static List<int> _hexToBytes(String hex) {
-    final out = <int>[];
-    for (var i = 0; i < hex.length; i += 2) {
-      out.add(int.parse(hex.substring(i, i + 2), radix: 16));
-    }
-    return out;
   }
 }

@@ -191,6 +191,8 @@
   "revealCover": "إظهار الغطاء",
   "saveDisplayName": "حفظ اسم العرض",
   "passphrase": "عبارة المرور",
+  "storageUnavailable": "التخزين غير متاح",
+  "passphraseGenerate": "إنشاء عبارة مرور عشوائية",
   "passphraseHint": "أدخل عبارة المرور السرية الخاصة بك",
   "passphraseActivate": "فعل",
   "passphraseDeactivateTitle": "هل تريد إلغاء تفعيل عبارة المرور؟",

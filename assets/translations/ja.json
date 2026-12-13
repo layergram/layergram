@@ -191,6 +191,8 @@
   "revealCover": "カバーを表示",
   "saveDisplayName": "表示名を保存する",
   "passphrase": "パスフレーズ",
+  "storageUnavailable": "ストレージを利用できません",
+  "passphraseGenerate": "ランダムなパスフレーズを生成",
   "passphraseHint": "秘密のパスフレーズを入力してください",
   "passphraseActivate": "活性化",
   "passphraseDeactivateTitle": "パスフレーズを無効にしますか?",

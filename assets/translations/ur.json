@@ -191,6 +191,8 @@
   "revealCover": "کور دکھائیں",
   "saveDisplayName": "ڈسپلے کا نام محفوظ کریں۔",
   "passphrase": "پاس فریز",
+  "storageUnavailable": "اسٹوریج دستیاب نہیں ہے",
+  "passphraseGenerate": "بے ترتیب پاس فریز بنائیں",
   "passphraseHint": "اپنا خفیہ پاس فریز درج کریں۔",
   "passphraseActivate": "چالو کریں۔",
   "passphraseDeactivateTitle": "پاس فریز کو غیر فعال کریں؟",

@@ -191,6 +191,8 @@
   "revealCover": "Örtüyü göster",
   "saveDisplayName": "Görünen adı kaydet",
   "passphrase": "Parola",
+  "storageUnavailable": "Depolama alanı kullanılamıyor",
+  "passphraseGenerate": "Rastgele parola oluştur",
   "passphraseHint": "Gizli parolanızı girin",
   "passphraseActivate": "Etkinleştir",
   "passphraseDeactivateTitle": "Parola devre dışı bırakılsın mı?",

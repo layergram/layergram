@@ -59,11 +59,14 @@ class LocalStorageSecurityService {
 
   Future<void> ensureCurrentLayout() async {
     final current = await _secureStorage.read(_layoutVersionKey);
-    if (current == _layoutVersion) {
-      final masterKey = await _ensureMasterKeyBytes();
-      masterKey.fillRange(0, masterKey.length, 0);
-      return;
+    if (current != null && current != '1' && current != _layoutVersion) {
+      throw StateError('Unsupported local storage layout');
     }
+    // Resolve and validate the original installation key before any
+    // migration. A temporary secure-storage failure must never rotate it.
+    final masterKey = await _ensureMasterKeyBytes();
+    masterKey.fillRange(0, masterKey.length, 0);
+    if (current == _layoutVersion) return;
 
     final existingLocal = await _localIdentityVault.read();
     if (existingLocal == null) {
@@ -71,7 +74,15 @@ class LocalStorageSecurityService {
           .get('__local_identity__');
       if (legacyRaw != null) {
         // Never retire the previous identity if secure storage fails.
-        await _localIdentityVault.save(LocalIdentity.fromMap(legacyRaw));
+        final identity = LocalIdentity.fromMap(legacyRaw);
+        await _localIdentityVault.save(identity);
+        final recovered = await _localIdentityVault.read();
+        if (recovered == null ||
+            recovered.identityId != identity.identityId ||
+            recovered.mnemonic != identity.mnemonic ||
+            recovered.derivationVersion != identity.derivationVersion) {
+          throw StateError('Could not verify migrated identity');
+        }
       }
     }
 
@@ -86,8 +97,6 @@ class LocalStorageSecurityService {
     await _removeLegacyPlaintext(
         LocalDatabase.chatMetaBoxName, RegExp(r'^t\|[A-Za-z0-9_-]{16}$'));
     await _secureStorage.write(_layoutVersionKey, _layoutVersion);
-    final masterKey = await _ensureMasterKeyBytes();
-    masterKey.fillRange(0, masterKey.length, 0);
   }
 
   Future<void> _removeLegacyPlaintext(String name, RegExp address,
@@ -140,20 +149,61 @@ class LocalStorageSecurityService {
     }
   }
 
-  Future<Uint8List> _ensureMasterKeyBytes() async {
-    final stored = await _secureStorage.read(_dbMasterKeyKey);
-    if (stored != null && stored.isNotEmpty) {
-      return Uint8List.fromList(base64Url.decode(_padBase64(stored)));
-    }
+  Future<String>? _creatingMasterKey;
 
-    final bytes = Uint8List.fromList(
-      List<int>.generate(32, (_) => Random.secure().nextInt(256)),
-    );
-    await _secureStorage.write(
-      _dbMasterKeyKey,
-      base64Url.encode(bytes).replaceAll('=', ''),
-    );
-    return bytes;
+  bool _hasSealedHistory() {
+    for (final name in [
+      LocalDatabase.messagesBoxName,
+      LocalDatabase.identitiesBoxName,
+      LocalDatabase.chatMetaBoxName
+    ]) {
+      if (Hive.isBoxOpen(name) &&
+          Hive.box<Map>(name)
+              .values
+              .any((row) => row['encryptedRecord'] is String)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<String> _createMasterKey() async {
+    final existing = await _secureStorage.read(_dbMasterKeyKey);
+    if (existing != null) return existing;
+    if (_hasSealedHistory()) {
+      throw StateError('Existing storage key unavailable');
+    }
+    final random = Random.secure();
+    final bytes = Uint8List(32);
+    try {
+      for (var i = 0; i < bytes.length; i++) {
+        bytes[i] = random.nextInt(256);
+      }
+      final encoded = base64Url.encode(bytes).replaceAll('=', '');
+      await _secureStorage.write(_dbMasterKeyKey, encoded);
+      if (await _secureStorage.read(_dbMasterKeyKey) != encoded) {
+        throw StateError('Could not verify the installation key');
+      }
+      return encoded;
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  Future<Uint8List> _ensureMasterKeyBytes() async {
+    var stored = await _secureStorage.read(_dbMasterKeyKey);
+    if (stored == null) {
+      final creating = _creatingMasterKey ??= _createMasterKey();
+      try {
+        stored = await creating;
+      } finally {
+        if (identical(_creatingMasterKey, creating)) _creatingMasterKey = null;
+      }
+    }
+    final bytes = base64Url.decode(_padBase64(stored));
+    if (bytes.length == 32) return bytes;
+    bytes.fillRange(0, bytes.length, 0);
+    throw StateError('Invalid installation key');
   }
 
   String _scopeToken(Uint8List masterKey, String identityId) {

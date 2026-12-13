@@ -105,12 +105,24 @@ class IdentityManager {
   Future<String?> _deriveLocalPrivateKeyBase64() async {
     final local = await _localIdentityVault.read();
     if (local == null) return null;
-    final seed = _seedService.mnemonicToSeed(local.mnemonic);
-    final privateKey = await _seedService.deriveIdentityPrivateKey(
-      seed,
-      version: local.derivationVersion,
-    );
-    return base64Encode(privateKey);
+    return _withIdentityKey(local.mnemonic, local.derivationVersion,
+        (key) async => base64Encode(key));
+  }
+
+  Future<T> _withIdentityKey<T>(
+      String mnemonic,
+      IdentityDerivationVersion version,
+      Future<T> Function(Uint8List) use) async {
+    final seed = _seedService.mnemonicToSeed(mnemonic);
+    Uint8List? privateKey;
+    try {
+      privateKey =
+          await _seedService.deriveIdentityPrivateKey(seed, version: version);
+      return await use(privateKey);
+    } finally {
+      seed.fillRange(0, seed.length, 0);
+      privateKey?.fillRange(0, privateKey.length, 0);
+    }
   }
 
   Future<LocalIdentity> _persistFromMnemonic(
@@ -119,12 +131,8 @@ class IdentityManager {
     required IdentityDerivationVersion derivationVersion,
   }) async {
     await _beforeIdentityMutation?.call();
-    final seed = _seedService.mnemonicToSeed(mnemonic);
-    final privateKey = await _seedService.deriveIdentityPrivateKey(
-      seed,
-      version: derivationVersion,
-    );
-    final publicKey = await _publicFromPrivate(privateKey);
+    final publicKey =
+        await _withIdentityKey(mnemonic, derivationVersion, _publicFromPrivate);
     final hash = sha256.convert(publicKey).bytes;
     final identityId =
         base32.encode(Uint8List.fromList(hash)).replaceAll('=', '');

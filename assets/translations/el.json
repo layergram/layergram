@@ -191,6 +191,8 @@
   "revealCover": "Εμφάνιση κάλυψης",
   "saveDisplayName": "Αποθήκευση εμφανιζόμενου ονόματος",
   "passphrase": "Φράση πρόσβασης",
+  "storageUnavailable": "Ο χώρος αποθήκευσης δεν είναι διαθέσιμος",
+  "passphraseGenerate": "Δημιουργία τυχαίας φράσης πρόσβασης",
   "passphraseHint": "Εισαγάγετε τη μυστική σας φράση πρόσβασης",
   "passphraseActivate": "Δραστηριοποιώ",
   "passphraseDeactivateTitle": "Απενεργοποίηση φράσης πρόσβασης;",

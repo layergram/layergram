@@ -191,6 +191,8 @@
   "revealCover": "कवर दिखाएं",
   "saveDisplayName": "प्रदर्शन नाम सहेजें",
   "passphrase": "पदबंध",
+  "storageUnavailable": "स्टोरेज उपलब्ध नहीं है",
+  "passphraseGenerate": "रैंडम पासफ़्रेज़ बनाएँ",
   "passphraseHint": "अपना गुप्त पासफ़्रेज़ दर्ज करें",
   "passphraseActivate": "सक्रिय करें",
   "passphraseDeactivateTitle": "पासफ़्रेज़ निष्क्रिय करें?",

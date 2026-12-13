@@ -191,6 +191,8 @@
   "revealCover": "Omslag tonen",
   "saveDisplayName": "Weergavenaam opslaan",
   "passphrase": "Wachtwoordzin",
+  "storageUnavailable": "Opslag niet beschikbaar",
+  "passphraseGenerate": "Willekeurige wachtzin genereren",
   "passphraseHint": "Voer uw geheime wachtwoordzin in",
   "passphraseActivate": "Activeren",
   "passphraseDeactivateTitle": "Wachtwoordzin deactiveren?",

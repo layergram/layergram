@@ -16,6 +16,8 @@ import 'package:layergram/core/storage/secure_storage.dart';
 import 'package:layergram/core/storage/messages_repository.dart';
 
 class InMemorySecureStorageService extends SecureStorageService {
+  int rootWrites = 0;
+  bool dropIdentity = false;
   bool rejectWrites = false;
   final Map<String, String> _values = <String, String>{};
 
@@ -24,6 +26,8 @@ class InMemorySecureStorageService extends SecureStorageService {
     if (rejectWrites) {
       throw StateError('Secure storage temporarily unavailable');
     }
+    if (key == 'layergram_db_master_key_v2') rootWrites++;
+    if (key == LocalIdentityVault.storageKey && dropIdentity) return;
     _values[key] = value;
   }
 
@@ -211,6 +215,43 @@ void main() {
           loaded?.derivationAlgorithm, IdentityDerivationVersion.v1.algorithm);
     });
 
+    test('parallel first reads share one root and refuse unknown layouts',
+        () async {
+      await secureStorage.write('layergram_storage_layout_version', '3');
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(secureStorage.rootWrites, 0);
+      await secureStorage.delete('layergram_storage_layout_version');
+      final contexts = await Future.wait(
+          List.generate(8, (_) => storageSecurity.contextForIdentity('same')));
+      expect(secureStorage.rootWrites, 1);
+      expect(contexts.map((c) => c!.scopeToken).toSet(), hasLength(1));
+      for (final c in contexts) {
+        c!.destroy();
+      }
+    });
+
+    test('sealed history survives unavailable and malformed installation keys',
+        () async {
+      await storageSecurity.ensureCurrentLayout();
+      const key = 'layergram_db_master_key_v2';
+      final saved = (await secureStorage.read(key))!;
+      final box = Hive.box<Map>(LocalDatabase.messagesBoxName);
+      await box.put('opaque', {'encryptedRecord': 'preserve'});
+      final before = box.toMap();
+      await secureStorage.delete(key);
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(await secureStorage.read(key), isNull);
+      await secureStorage.write(key, 'AA');
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(await secureStorage.read(key), 'AA');
+      await secureStorage.write(key, saved);
+      await storageSecurity.ensureCurrentLayout();
+      expect(box.toMap(), before);
+    });
+
     test('missing layout marker preserves sealed history and its routing key',
         () async {
       await storageSecurity.ensureCurrentLayout();
@@ -293,6 +334,14 @@ void main() {
       expect(
           await secureStorage.read('layergram_storage_layout_version'), isNull);
       secureStorage.rejectWrites = false;
+      secureStorage.dropIdentity = true;
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(
+          Hive.box<Map>(LocalDatabase.identitiesBoxName)
+              .get('__local_identity__'),
+          legacyIdentity);
+      secureStorage.dropIdentity = false;
       await storageSecurity.ensureCurrentLayout();
 
       final migrated = await vault.read();

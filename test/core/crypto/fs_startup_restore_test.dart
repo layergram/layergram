@@ -119,6 +119,14 @@ void main() {
       secondRun.read(fsRatchetStateCacheProvider)[sessionId],
       isNotNull,
     );
+    secondRun.read(appNeedsUnlockProvider.notifier).state = true;
+    expect(secondRun.read(fsRatchetStateCacheProvider), isEmpty);
+    await restorePersistedFsRuntimeState(secondRun.read);
+    expect(secondRun.read(fsRatchetStateCacheProvider), isEmpty);
+    secondRun.read(appNeedsUnlockProvider.notifier).state = false;
+    await restorePersistedFsRuntimeState(secondRun.read);
+    expect(secondRun.read(fsRatchetStateCacheProvider)[sessionId]?.rootKey,
+        ratchet.rootKey);
   });
 }
 

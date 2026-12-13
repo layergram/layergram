@@ -191,6 +191,8 @@
   "revealCover": "Näytä peite",
   "saveDisplayName": "Tallenna näyttönimi",
   "passphrase": "Tunnuslause",
+  "storageUnavailable": "Tallennustila ei ole käytettävissä",
+  "passphraseGenerate": "Luo satunnainen tunnuslause",
   "passphraseHint": "Kirjoita salainen tunnuslauseesi",
   "passphraseActivate": "Aktivoida",
   "passphraseDeactivateTitle": "Poistetaanko tunnuslause käytöstä?",

@@ -191,6 +191,8 @@
   "revealCover": "Ipakita ang takip",
   "saveDisplayName": "I-save ang display name",
   "passphrase": "Passphrase",
+  "storageUnavailable": "Hindi magagamit ang imbakan",
+  "passphraseGenerate": "Bumuo ng random na passphrase",
   "passphraseHint": "Ilagay ang iyong sikretong passphrase",
   "passphraseActivate": "I-activate",
   "passphraseDeactivateTitle": "I-deactivate ang passphrase?",

@@ -191,6 +191,8 @@
   "revealCover": "Hiển thị vỏ bọc",
   "saveDisplayName": "Lưu tên hiển thị",
   "passphrase": "Cụm mật khẩu",
+  "storageUnavailable": "Không thể truy cập bộ nhớ",
+  "passphraseGenerate": "Tạo cụm mật khẩu ngẫu nhiên",
   "passphraseHint": "Nhập cụm mật khẩu bí mật của bạn",
   "passphraseActivate": "Kích hoạt",
   "passphraseDeactivateTitle": "Vô hiệu hóa cụm mật khẩu?",

@@ -191,6 +191,8 @@
   "revealCover": "Onyesha jalada",
   "saveDisplayName": "Hifadhi jina la onyesho",
   "passphrase": "Nenosiri",
+  "storageUnavailable": "Hifadhi haipatikani",
+  "passphraseGenerate": "Tengeneza kaulisiri nasibu",
   "passphraseHint": "Weka kaulisiri yako ya siri",
   "passphraseActivate": "Amilisha",
   "passphraseDeactivateTitle": "Ungependa kuzima kaulisiri?",

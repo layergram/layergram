@@ -191,6 +191,8 @@
   "revealCover": "Mostra coberta",
   "saveDisplayName": "Desa el nom de visualització",
   "passphrase": "Frase de contrasenya",
+  "storageUnavailable": "Emmagatzematge no disponible",
+  "passphraseGenerate": "Genera una frase de pas aleatòria",
   "passphraseHint": "Introduïu la vostra frase de contrasenya secreta",
   "passphraseActivate": "Activar",
   "passphraseDeactivateTitle": "Vols desactivar la contrasenya?",

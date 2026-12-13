@@ -290,6 +290,8 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneDidEnterBackground(_ scene: UIScene) {
     photoCamera?.cancel()
+    // Hive compaction may replace the file after the initial open.
+    try? Self.excludeDatabaseFromBackup()
     super.sceneDidEnterBackground(scene)
   }
 
@@ -330,9 +332,43 @@ class SceneDelegate: FlutterSceneDelegate {
     window.makeKeyAndVisible()
   }
 
+  private static func excludeDatabaseFromBackup() throws {
+    let manager = FileManager.default
+    let documents = try manager.url(for: .documentDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: false)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    for box in ["layergram_identities", "layergram_messages", "layergram_chat_meta"] {
+      for suffix in ["hive", "hivec", "lock"] {
+        var url = documents.appendingPathComponent("\(box).\(suffix)")
+        guard manager.fileExists(atPath: url.path) else { continue }
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+          throw CocoaError(.fileReadNoPermission)
+        }
+        try url.setResourceValues(values)
+      }
+    }
+  }
+
   private func setupMethodChannel() {
     guard let controller = flutterViewController else {
       return
+    }
+
+    let storage = FlutterMethodChannel(
+      name: "layergram/local_storage", binaryMessenger: controller.binaryMessenger)
+    storage.setMethodCallHandler { call, result in
+      guard call.method == "excludeFromBackup" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      do {
+        try Self.excludeDatabaseFromBackup()
+        result(nil)
+      } catch {
+        result(FlutterError(code: "storage_protection", message: nil, details: nil))
+      }
     }
 
     let photos = FlutterMethodChannel(
