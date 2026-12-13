@@ -17,11 +17,13 @@ class LocalStorageContext {
     required this.scopeToken,
     required this.contactsKey,
     required this.chatMetaKey,
+    this.messageRoutingKey,
   });
 
   final String scopeToken;
   final SecretKey contactsKey;
   final SecretKey chatMetaKey;
+  final Uint8List? messageRoutingKey;
 
   bool _destroyed = false;
 
@@ -29,6 +31,7 @@ class LocalStorageContext {
     if (_destroyed) return;
     _destroyed = true;
     contactsKey.destroy();
+    messageRoutingKey?.fillRange(0, messageRoutingKey!.length, 0);
     chatMetaKey.destroy();
   }
 }
@@ -66,7 +69,21 @@ class LocalStorageSecurityService {
       }
     }
 
-    await LocalDatabase.clearAll();
+    // A missing layout marker alone must never wipe a sealed message
+    // history. Preserve opaque envelopes in place, including locked domains.
+    // The pre-v2 plaintext layout still needs its original cleanup.
+    final messages = Hive.box<Map>(LocalDatabase.messagesBoxName);
+    final address = RegExp(r'^m\|[A-Za-z0-9_-]{16}\|r[A-Za-z0-9_-]{22}$');
+    final obsolete = messages.keys.where((id) {
+      if (id is! String || !address.hasMatch(id)) return true;
+      final row = messages.get(id);
+      return row == null ||
+          row.length != 1 ||
+          row['encryptedRecord'] is! String;
+    }).toList();
+    await messages.deleteAll(obsolete);
+    await Hive.box<Map>(LocalDatabase.identitiesBoxName).clear();
+    await Hive.box<Map>(LocalDatabase.chatMetaBoxName).clear();
     await _secureStorage.write(_layoutVersionKey, _layoutVersion);
     final masterKey = await _ensureMasterKeyBytes();
     masterKey.fillRange(0, masterKey.length, 0);
@@ -92,6 +109,10 @@ class LocalStorageSecurityService {
         scopeToken: scopeToken,
         contactsKey: contactsKey,
         chatMetaKey: chatMetaKey,
+        messageRoutingKey: Uint8List.fromList(crypto.Hmac(
+                crypto.sha256, masterKey)
+            .convert(utf8.encode('layergram-message-routing-v1|$identityId'))
+            .bytes),
       );
     } catch (_) {
       contactsKey?.destroy();

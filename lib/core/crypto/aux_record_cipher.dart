@@ -218,7 +218,7 @@ class AuxRecordCipher {
   /// The delimiter allows [_stripPadding] to locate the end of the actual JSON.
   static Uint8List _padPayload(String json) {
     final jsonBytes = utf8.encode(json);
-    final targetSize = _pickPaddingTarget(jsonBytes.length);
+    final targetSize = pickPaddingTarget(jsonBytes.length);
     final paddingSize =
         targetSize - jsonBytes.length - 1; // 1 byte for delimiter
     final padding = Uint8List(paddingSize > 0 ? paddingSize : 0);
@@ -245,7 +245,7 @@ class AuxRecordCipher {
   ///
   /// If the payload already exceeds 96 KB, we use the next power-of-two
   /// bucket above it to avoid truncation (should never happen in practice).
-  static int _pickPaddingTarget(int payloadSize) {
+  static int pickPaddingTarget(int payloadSize) {
     const buckets = [
       (8 * 1024, 16 * 1024),
       (16 * 1024, 32 * 1024),
@@ -254,7 +254,7 @@ class AuxRecordCipher {
     ];
 
     // Pick a random bucket that is large enough for the payload.
-    final eligible = buckets.where((b) => b.$2 > payloadSize).toList();
+    final eligible = buckets.where((b) => b.$2 > payloadSize + 1).toList();
 
     if (eligible.isEmpty) {
       // Payload is > 96 KB — pad to next 32 KB boundary above it.

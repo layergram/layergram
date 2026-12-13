@@ -12,6 +12,7 @@ import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/local_identity_vault.dart';
 import 'package:layergram/core/storage/local_storage_security_service.dart';
 import 'package:layergram/core/storage/secure_storage.dart';
+import 'package:layergram/core/storage/messages_repository.dart';
 
 class InMemorySecureStorageService extends SecureStorageService {
   final Map<String, String> _values = <String, String>{};
@@ -203,6 +204,35 @@ void main() {
       expect(loaded?.derivationVersion, IdentityDerivationVersion.v1);
       expect(
           loaded?.derivationAlgorithm, IdentityDerivationVersion.v1.algorithm);
+    });
+
+    test('missing layout marker preserves sealed history and its routing key',
+        () async {
+      await storageSecurity.ensureCurrentLayout();
+      final key = SecretKey(List.filled(32, 7));
+      Future<MessagesRepository> open() async {
+        final context = (await storageSecurity.contextForIdentity('owner'))!;
+        final repo = MessagesRepository();
+        addTearDown(repo.dispose);
+        await repo.setActiveContext(
+            scopeToken: context.scopeToken,
+            storageKey: key,
+            messageRoutingKey: context.messageRoutingKey);
+        context.destroy();
+        return repo;
+      }
+
+      final repo = await open();
+      await repo.add(const MessageRecord(
+          id: 'keep',
+          senderId: 'one',
+          recipientId: 'two',
+          direction: 'incoming',
+          timestamp: 42,
+          text: 'retained'));
+      await secureStorage.delete('layergram_storage_layout_version');
+      await storageSecurity.ensureCurrentLayout();
+      expect((await (await open()).getAllMessages()).single.text, 'retained');
     });
 
     test(

@@ -205,51 +205,58 @@ final messagesRepositoryProvider = Provider<MessagesRepository>((ref) {
     final context = await ref
         .read(localStorageSecurityProvider)
         .contextForIdentity(ownerIdentityId);
-    final scopeToken = context?.scopeToken;
-    context?.destroy();
-    if (keyTag == null) {
-      if (disposed || generation != contextGeneration) return;
-      await repo.setActiveContext(
-        scopeToken: scopeToken,
-        storageKey: null,
-      );
-      return;
-    }
+    try {
+      final scopeToken = context?.scopeToken;
 
-    final String? privateKeyB64;
-    if (pp.isActive && pp.privateKeyBase64 != null) {
-      privateKeyB64 = pp.privateKeyBase64;
-    } else {
-      privateKeyB64 =
-          await ref.read(identityManagerProvider).getLocalPrivateKeyBase64();
-    }
-    if (privateKeyB64 == null) {
-      if (disposed || generation != contextGeneration) return;
-      await repo.setActiveContext(
-        scopeToken: scopeToken,
-        storageKey: null,
-      );
-      return;
-    }
-    final keyBytes = Uint8List.fromList(base64Decode(privateKeyB64));
-    late final SecretKey storageKey;
-    try {
-      storageKey =
-          await MessageRecordCipher.deriveKey(keyBytes, keyTag: keyTag);
+      if (keyTag == null) {
+        if (disposed || generation != contextGeneration) return;
+        await repo.setActiveContext(
+          scopeToken: scopeToken,
+          messageRoutingKey: context?.messageRoutingKey,
+          storageKey: null,
+        );
+        return;
+      }
+
+      final String? privateKeyB64;
+      if (pp.isActive && pp.privateKeyBase64 != null) {
+        privateKeyB64 = pp.privateKeyBase64;
+      } else {
+        privateKeyB64 =
+            await ref.read(identityManagerProvider).getLocalPrivateKeyBase64();
+      }
+      if (privateKeyB64 == null) {
+        if (disposed || generation != contextGeneration) return;
+        await repo.setActiveContext(
+          scopeToken: scopeToken,
+          messageRoutingKey: context?.messageRoutingKey,
+          storageKey: null,
+        );
+        return;
+      }
+      final keyBytes = Uint8List.fromList(base64Decode(privateKeyB64));
+      late final SecretKey storageKey;
+      try {
+        storageKey =
+            await MessageRecordCipher.deriveKey(keyBytes, keyTag: keyTag);
+      } finally {
+        keyBytes.fillRange(0, keyBytes.length, 0);
+      }
+      if (disposed || generation != contextGeneration) {
+        storageKey.destroy();
+        return;
+      }
+      try {
+        await repo.setActiveContext(
+          scopeToken: scopeToken,
+          messageRoutingKey: context?.messageRoutingKey,
+          storageKey: storageKey,
+        );
+      } finally {
+        storageKey.destroy();
+      }
     } finally {
-      keyBytes.fillRange(0, keyBytes.length, 0);
-    }
-    if (disposed || generation != contextGeneration) {
-      storageKey.destroy();
-      return;
-    }
-    try {
-      await repo.setActiveContext(
-        scopeToken: scopeToken,
-        storageKey: storageKey,
-      );
-    } finally {
-      storageKey.destroy();
+      context?.destroy();
     }
   }
 

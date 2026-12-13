@@ -185,6 +185,7 @@ class DataResetSection extends ConsumerWidget {
                   }
                   await messagesRepo.stripEncryptedPlaintextAcrossKnownContexts(
                     scopeToken: storageContext.scopeToken,
+                    messageRoutingKey: storageContext.messageRoutingKey,
                     additionalStorageKeys: knownStorageKeys,
                   );
                 } finally {
