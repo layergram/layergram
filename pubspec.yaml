@@ -92,5 +92,6 @@ flutter:
   assets:
     - LICENSE
     - assets/translations/
+    - assets/covers/
     - assets/icons/app_icon.png
     - third_party/mlkem-native/LICENSE

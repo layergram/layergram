@@ -8,6 +8,8 @@ import 'package:zxing_lib/common.dart';
 
 import 'image_format.dart';
 
+part 'photo_cover.dart';
+
 /// LGI1. Only pass sealed, ASCII v3 carriers to [render].
 abstract final class ImageCarrier {
   static const _blocks = 96;
@@ -19,13 +21,13 @@ abstract final class ImageCarrier {
   static const maxFile = 16 * 1024 * 1024;
   static const _magic = 0x4c474931;
 
-  static Uint8List render(String sealed) {
+  static Uint8List _pack(String sealed, int magic) {
     if (sealed.isEmpty || sealed.length > capacity) {
       throw const FormatException('Image carrier capacity');
     }
     final packet = Uint8List(_blocks * _data);
     ByteData.sublistView(packet)
-      ..setUint32(0, _magic)
+      ..setUint32(0, magic)
       ..setUint16(4, sealed.length);
     packet.setAll(6, ascii.encode(sealed));
     final end = 6 + sealed.length;
@@ -44,6 +46,11 @@ abstract final class ImageCarrier {
         wire[i * _blocks + b] = word[i];
       }
     }
+    return wire;
+  }
+
+  static Uint8List render(String sealed) {
+    final wire = _pack(sealed, _magic);
     final raster = img.Image(width: _side, height: _side);
     int level(int bit) => (wire[bit >> 3] & (128 >> (bit & 7))) == 0 ? 16 : 240;
     for (var i = 0; i < wire.length * 8 ~/ 3; i++) {
@@ -57,6 +64,19 @@ abstract final class ImageCarrier {
 
   static String read(Uint8List file) {
     final image = decodeStill(file, carrier: true);
+    if (image.width == PhotoCover.side) {
+      // LGI1 can also arrive resized to this side. Only accept a complete
+      // packet after error correction, format and digest validation.
+      try {
+        return _unpack(PhotoCover._lowBits(image), PhotoCover._exactMagic);
+      } on FormatException {
+        try {
+          return _unpack(PhotoCover._frequencies(image), PhotoCover._jpegMagic);
+        } on FormatException {
+          // Continue with the original colour grid.
+        }
+      }
+    }
     final wire = Uint8List(_blocks * 255);
     // Odd integral cell widths have one exact center pixel.
     final sampleSize = image.width % (2 * _side) == _side ? 1 : 2;
@@ -82,6 +102,10 @@ abstract final class ImageCarrier {
       put(i * 3 + 1, g);
       put(i * 3 + 2, b);
     }
+    return _unpack(wire, _magic);
+  }
+
+  static String _unpack(Uint8List wire, int magic) {
     final packet = Uint8List(_blocks * _data);
     final decoder = ReedSolomonDecoder(GenericGF.qrCodeField256);
     for (var b = 0; b < _blocks; b++) {
@@ -98,7 +122,7 @@ abstract final class ImageCarrier {
     }
     final header = ByteData.sublistView(packet);
     final size = header.getUint16(4);
-    if (header.getUint32(0) != _magic ||
+    if (header.getUint32(0) != magic ||
         size == 0 ||
         size > capacity ||
         sha256.convert(packet.sublist(0, 6 + size)) !=
@@ -129,6 +153,18 @@ abstract final class ImageCarrier {
     }
     final frame = decoder.decodeFrame(0);
     if (frame == null) throw const FormatException();
+    // Dropping alpha directly can expose RGB content hidden by transparent
+    // pixels. Flatten before either the public crop or the private preview.
+    if (!carrier && frame.hasAlpha) {
+      final rgba = frame.convert(format: img.Format.uint8, numChannels: 4);
+      for (final p in rgba) {
+        final a = p.a.toInt();
+        if (a == 255) continue;
+        p.setRgba(255 - (255 - p.r) * a ~/ 255, 255 - (255 - p.g) * a ~/ 255,
+            255 - (255 - p.b) * a ~/ 255, 255);
+      }
+      return rgba.convert(numChannels: 3);
+    }
     return frame.convert(format: img.Format.uint8, numChannels: 3);
   }
 }

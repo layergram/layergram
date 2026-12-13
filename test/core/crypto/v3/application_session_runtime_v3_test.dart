@@ -364,12 +364,21 @@ void main() {
       final tampered =
           token.replaceRange(500, 501, token[500] == 'A' ? 'B' : 'A');
       expect((await receive(tampered)).status, V3ChatInboundStatus.invalid);
+      final cover = PhotoCover.prepare(
+          File('assets/covers/Mountain_Lake_Sunset.jpg').readAsBytesSync());
+      final wrapped = PhotoCover.render((
+        sealed: restored.single.bundledText,
+        rgb: cover,
+        mode: CoverMode.jpeg
+      ));
       final carrier = ImageCarrier.render(first.bundledText);
       final jpeg = img.encodeJpg(img.decodePng(carrier)!,
           quality: 70, chroma: img.JpegChroma.yuv420);
       final result = await receive(ImageCarrier.read(jpeg));
       expect(result.status, V3ChatInboundStatus.delivered);
       expect(result.payload?.text == payload, isTrue);
+      // Rewrapping the pending ciphertext does not bypass replay checks.
+      expect((await receive(ImageCarrier.read(wrapped))).payload, isNull);
       expect((await receive(first.bundledText)).payload, isNull);
       await aliceBridge.markExported(first);
       final photo = ImagePayload.prepare(
@@ -401,7 +410,8 @@ void main() {
         await sender.markExported(out);
         final received = await receiver.receiveCarrier(
             imageOnly: true,
-            carrier: out.bundledText,
+            carrier: ImageCarrier.read(PhotoCover.render(
+                (sealed: out.bundledText, rgb: cover, mode: CoverMode.exact))),
             contacts: [i.isEven ? bobContact : aliceContact],
             modeForContact: receiver.modeForContact,
             eligibilityForContact: receiver.eligibilityForContact,
@@ -543,7 +553,17 @@ void main() {
           carrierMode: V3ChatCarrierMode.text,
           imagesOnly: true);
       expect(retry.single.bundledText == image.bundledText, isTrue);
-      expect((await receiveImage(image.bundledText)).payload?.text == payload,
+      final covered = PhotoCover.render((
+        sealed: retry.single.bundledText,
+        rgb: PhotoCover.prepare(
+            File('assets/covers/Waves_at_beach.jpg').readAsBytesSync()),
+        mode: CoverMode.jpeg
+      ));
+      final jpeg = img.encodeJpg(img.decodePng(covered)!,
+          quality: 75, chroma: img.JpegChroma.yuv420);
+      expect(
+          (await receiveImage(ImageCarrier.read(jpeg))).payload?.text ==
+              payload,
           isTrue);
       expect((await receiveImage(image.bundledText)).payload, isNull);
     } finally {

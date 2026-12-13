@@ -1,4 +1,4 @@
-# Encrypted photos • experimental LGI1
+# Encrypted photos • experimental LGI1 and LGI2
 
 Both peers need a v3 identity and a client supporting this format. Open the
 contact's chat and use the image menu to select a JPEG or PNG file. Check
@@ -13,11 +13,61 @@ rotation, filters or cropping. If import fails, request the original PNG.
 The pattern is recognizable and does not conceal that data is being sent.
 The transport can also observe participants, timing and file size.
 
+## Share a photo inside a cover
+
+Both clients need LGI2 support. Choose the **secret** first, check the
+reduced preview and recipient, then choose **Cover photo**. Select a built-in
+picture, a different file or a separate camera shot. The cover is public.
+The picker rejects an identical input file on initial send. Similar photos,
+re-encoded copies and retries still require visual review. Input must be a
+still JPEG or PNG of at least 256 × 256 pixels within the usual decoder limits.
+Layergram centre-crops and resamples it to 1280 × 1280 and exports a new
+RGB PNG without the original metadata.
+
+* **JPEG test** embeds one interleaved byte per selected 8 × 8 block in eight
+  low-frequency luma AC coefficients. The parity of the nearest quantization
+  index carries each bit (step 20, half-step offset). The sender verifies the
+  full exported PNG and a local JPEG quality 75, 4:2:0 re-encoding against
+  the sealed text before offering the share sheet.
+* **PNG only** changes selected RGB channel values by at most one compared
+  with the normalized square. The sender checks PNG recovery. Send the
+  original file unchanged.
+* **Color grid** retains LGI1. Prefer it when the transport resizes images.
+
+Selecting a cover prepares the v3 message. The last preview shows the public
+image. Cancelling there prevents external sharing but leaves the pending
+encrypted message in the normal chat journal. If verification fails or a
+different cover is needed, long-press the pending photo to wrap the same
+ciphertext again. This consumes no new ratchet step. On receipt use **Open
+encrypted image** in the sender's chat. Decoding selects the transport before
+handing the recovered message to the same authenticated v3 receive path.
+
+LG2J and LG2P use distinct four-byte tags and reuse LGI1 framing, SHA-256
+damage checks, 96 interleaved RS(255,207) codewords and the 19,834-byte
+sealed-text limit. Neither the digest nor the cover authenticates the
+sender. The cover can be replaced without changing the encrypted message.
+Its presence is detectable, especially by comparison with a known original.
+Do not use the visible picture as evidence of who sent the message.
+
+Local trials on the two bundled photographs recovered full-capacity test
+data after JPEG at quality 85, 75, 65 and 55 (Dart and macOS sips) and two
+successive Dart JPEG passes at 85 and 75 at the original dimensions.
+Resizing to 1152, 1024 or 960 before JPEG broke recovery in trials. No
+guarantee is made for messaging apps, screenshots, crops or filters.
+
+### Offline cover credits
+
+The bundled 1280-pixel Wikimedia Commons previews are available under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+* [Mountain Lake Sunset](https://commons.wikimedia.org/wiki/File:Mountain_Lake_Sunset.jpg) by 420 Photography
+* [Waves at beach](https://commons.wikimedia.org/wiki/File:Waves_at_beach.jpg) by Shitansh.dr
+
 ## Take a photo on Android or iOS
 
 Choose **Take photo** in the image menu. Allow camera access, take the shot,
-check the recipient and reduced preview, then confirm sharing. Cancel to
-discard the shot before the send journal is created. The app captures in
+check the recipient and reduced preview, then confirm sharing. Cancel at the secret
+preview to discard the shot before the send journal is created. The app captures in
 memory and does not request a gallery write, launch an external camera or
 create a plaintext photo file. Android uses the current CameraX preview frame.
 iOS uses AVFoundation. Ordinary chat retention still applies to the reduced

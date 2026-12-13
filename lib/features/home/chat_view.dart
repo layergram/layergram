@@ -35,6 +35,7 @@ import '../../utils/sharing.dart';
 import '../contact_verification/contact_verification_view.dart';
 import '../identities/identities_controller.dart';
 import '../shell/app_shell_navigation.dart';
+import 'cover_picker.dart';
 import 'home_controller.dart';
 import 'message_output_mode.dart';
 import 'private_photo.dart';
