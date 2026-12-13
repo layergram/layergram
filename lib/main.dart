@@ -49,7 +49,7 @@ Future<void> runLayergramApp({
         fallbackLocale: const Locale('en'),
         useFallbackTranslations: true,
         child: !ready
-            ? _StorageRetry(retry: start)
+            ? StorageRetryScreen(retry: start)
             : ProviderScope(
                 overrides: providerOverrides,
                 child: const LayergramApp(),
@@ -77,39 +77,41 @@ Future<void> _prepareStorage() async {
   await localStorageSecurity.ensureCurrentLayout();
 }
 
-class _StorageRetry extends StatefulWidget {
-  const _StorageRetry({required this.retry});
+class StorageRetryScreen extends StatefulWidget {
+  const StorageRetryScreen({super.key, required this.retry});
   final Future<void> Function() retry;
   @override
-  State<_StorageRetry> createState() => _StorageRetryState();
+  State<StorageRetryScreen> createState() => _StorageRetryScreenState();
 }
 
-class _StorageRetryState extends State<_StorageRetry> {
+class _StorageRetryScreenState extends State<StorageRetryScreen> {
   bool busy = false;
   @override
   Widget build(BuildContext context) => MaterialApp(
         locale: context.locale,
         supportedLocales: context.supportedLocales,
         localizationsDelegates: context.localizationDelegates,
-        home: Scaffold(
-            body: Center(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.lock_outline),
-          Text(context.tr('storageUnavailable')),
-          FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      setState(() => busy = true);
-                      try {
-                        await widget.retry();
-                      } finally {
-                        if (mounted) setState(() => busy = false);
-                      }
-                    },
-              child: Text(context.tr('retry'))),
-        ]))),
+        home: Builder(builder: _buildRetry),
       );
+
+  Widget _buildRetry(BuildContext context) => Scaffold(
+          body: Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.lock_outline),
+        Text(context.tr('storageUnavailable')),
+        FilledButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    setState(() => busy = true);
+                    try {
+                      await widget.retry();
+                    } finally {
+                      if (mounted) setState(() => busy = false);
+                    }
+                  },
+            child: Text(context.tr('retry'))),
+      ])));
 }
 
 void main() async {
