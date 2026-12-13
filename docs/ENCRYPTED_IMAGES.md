@@ -54,6 +54,17 @@ install `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev` and
 changing devices, unplugging, cancellation, focus loss and import of the
 exported PNG on each desktop target.
 
+The native integration test is disabled by default. It opens the first
+camera twice and checks the reduced image in memory. Use a dedicated test
+machine with a virtual camera or explicit permission to capture. On Ubuntu
+with the kernel vivid test driver as the only camera, the build also needs
+the Flutter Linux toolchain including LLVM and LLD. Run the following in a
+graphical session with read/write access to the virtual camera.
+
+```sh
+flutter test -d linux --dart-define=LG_TEST_WEBCAM=true integration_test/webcam_native_test.dart
+```
+
 ## Security boundary
 
 * Normal mode before session readiness uses a dedicated hybrid image suite.
