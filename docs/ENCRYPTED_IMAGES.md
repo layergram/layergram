@@ -35,10 +35,13 @@ RGB PNG without the original metadata.
 * **Color grid** retains LGI1. Prefer it when the transport resizes images.
 
 Selecting a cover prepares the v3 message. The last preview shows the public
-image. Cancelling there prevents external sharing but leaves the pending
-encrypted message in the normal chat journal. If verification fails or a
-different cover is needed, long-press the pending photo to wrap the same
-ciphertext again. This consumes no new ratchet step. On receipt use **Open
+image. Choose **Change cover** to replace it as often as needed without
+retaking or selecting the secret again. The picker preserves the current
+transport mode and lets you switch it. Cancelling the picker or failing a
+replacement check keeps the last verified preview. Only explicit confirmation
+exports that preview. Cancelling the preview leaves the encrypted message
+in the normal chat journal. Long-press the pending photo to retry later.
+Both paths reuse the same ciphertext without another ratchet step. On receipt use **Open
 encrypted image** in the sender's chat. Decoding selects the transport before
 handing the recovered message to the same authenticated v3 receive path.
 

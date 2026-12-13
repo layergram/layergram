@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:file_selector/file_selector.dart'
     show openFile, getSaveLocation, XTypeGroup;

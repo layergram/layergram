@@ -4,7 +4,8 @@ enum _ImageAction { capture, send, receive, retry }
 
 enum _PhotoTransport { colors, cover }
 
-typedef _Cover = ({CoverMode mode, Uint8List rgb});
+// Keep only a temporary fingerprint for duplicate checks across cover changes.
+Digest _fileFingerprint(Uint8List bytes) => sha256.convert(bytes);
 
 String _preparePhoto(({Uint8List bytes, int targets}) request) {
   // Reserve room for the additional per-device LMF and ratchet headers.
@@ -66,9 +67,9 @@ extension _ChatImages on ChatViewState {
           ? PrivatePhoto.capture(_photoLabel('Scatta foto', 'Take photo'))
           : showWebcamDialog(context);
 
-  Future<_Cover?> _chooseCover(bool Function() current,
-      {Uint8List? secret}) async {
-    final selection = await showCoverPicker(context);
+  Future<CoverPixels?> _chooseCover(bool Function() current,
+      {Digest? secret, CoverMode? replacing}) async {
+    final selection = await showCoverPicker(context, replacing: replacing);
     if (selection == null || !current() || !mounted) return null;
     final (:source, :mode) = selection;
     final bytes = switch (source) {
@@ -86,7 +87,9 @@ extension _ChatImages on ChatViewState {
     if (bytes == null) return null;
     try {
       if (!current()) return null;
-      if (secret != null && listEquals(secret, bytes)) {
+      if (secret != null && secret == await compute(_fileFingerprint, bytes)) {
+        if (!mounted || !current()) return null;
+        if (replacing != null) throw const FormatException('Duplicate cover');
         _showComposerFailureSnackbar(_photoLabel(
             'La copertura sarebbe identica alla foto segreta. Scegli una foto diversa.',
             'This cover would reveal the secret photo. Choose a different photo.'));
@@ -95,6 +98,7 @@ extension _ChatImages on ChatViewState {
       try {
         return (mode: mode, rgb: await compute(PhotoCover.prepare, bytes));
       } on FormatException {
+        if (replacing != null) rethrow;
         if (mounted && current()) {
           _showComposerFailureSnackbar(_photoLabel(
               'Scegli una copertura JPEG o PNG di almeno 256 × 256 pixel, fino a 16 MiB e 16 megapixel.',
@@ -114,7 +118,8 @@ extension _ChatImages on ChatViewState {
     bool current() =>
         mounted && widget.contact.identityId == recipient.identityId;
     Uint8List? captured;
-    _Cover? cover;
+    Digest? secretFile;
+    CoverPixels? cover;
     _setImageBusy(true);
     try {
       late final V3ChatOutboundExport export;
@@ -246,8 +251,11 @@ extension _ChatImages on ChatViewState {
                 ));
         if (transport == null || !mounted || !current()) return;
         if (transport == _PhotoTransport.cover) {
-          cover = await _chooseCover(current,
-              secret: action == _ImageAction.send ? bytes : null);
+          if (action == _ImageAction.send) {
+            secretFile = await compute(_fileFingerprint, bytes);
+            if (!mounted || !current()) return;
+          }
+          cover = await _chooseCover(current, secret: secretFile);
           if (cover == null || !current()) return;
         }
         final minutes = _selectedExpiryMinutes;
@@ -266,55 +274,24 @@ extension _ChatImages on ChatViewState {
       if (cover == null) {
         png = await compute(ImageCarrier.render, export.bundledText);
       } else {
-        try {
-          png = await compute(PhotoCover.render,
-              (sealed: export.bundledText, rgb: cover.rgb, mode: cover.mode));
-        } on FormatException {
-          if (mounted && current()) {
-            _showComposerFailureSnackbar(_photoLabel(
-                'Copertura non verificata. Tieni premuta la foto in chat per riprovare con un’altra copertura.',
-                'Cover check failed. Long-press the photo in chat to retry with another cover.'));
-          }
-          return;
-        }
-        if (!mounted || !current()) return;
-        final exact = cover.mode == CoverMode.exact;
-        final ok = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-                  title:
-                      Text(_photoLabel('Immagine visibile', 'Visible image')),
-                  content: SingleChildScrollView(
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    _PhotoPreview(bytes: png),
-                    const SizedBox(height: 12),
-                    Text(recipient.displayName),
-                    Text(exact
-                        ? _photoLabel(
-                            'PNG verificato. Invia come file originale.',
-                            'PNG verified. Send as an original file.')
-                        : _photoLabel(
-                            'PNG e JPEG al 75% verificati in locale. Per evitare ridimensionamenti, allega il PNG originale.',
-                            'PNG and JPEG quality 75 verified locally. Attach the original PNG to avoid resizing.')),
-                    Text(
-                        _photoLabel(
-                            'La foto cifrata è già in chat. Puoi condividerla di nuovo da lì.',
-                            'The encrypted photo is already in chat. You can share it again from there.'),
-                        style: Theme.of(ctx).textTheme.bodySmall),
-                  ])),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: Text(
-                            MaterialLocalizations.of(ctx).cancelButtonLabel)),
-                    FilledButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: Text(AppPlatform.isLinux
-                            ? _photoLabel('Salva PNG', 'Save PNG')
-                            : AppStrings.t(ctx, 'share'))),
-                  ],
-                ));
-        if (ok != true) return;
+        if (!mounted) return;
+        // Seal only once. Changing the public image must never create a new
+        // journal entry or advance the ratchet again.
+        final approved = await reviewCover(
+          context,
+          sealed: export.bundledText,
+          initial: cover,
+          recipient: recipient.displayName,
+          current: current,
+          choose: (mode) =>
+              _chooseCover(current, secret: secretFile, replacing: mode),
+          preview: (bytes) => _PhotoPreview(bytes: bytes),
+          shareLabel: AppPlatform.isLinux
+              ? _photoLabel('Salva PNG', 'Save PNG')
+              : AppStrings.t(context, 'share'),
+        );
+        if (approved == null) return;
+        png = approved;
       }
       if (!mounted || !current()) return;
       final filename = cover == null ? 'layergram.png' : 'photo.png';
