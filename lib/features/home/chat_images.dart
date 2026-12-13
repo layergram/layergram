@@ -22,7 +22,7 @@ extension _ChatImages on ChatViewState {
         enabled: !_sending && !_exporting,
         onSelected: _imageAction,
         itemBuilder: (_) => [
-          if (AppPlatform.isAndroid || AppPlatform.isIOS)
+          if (!AppPlatform.isWeb)
             PopupMenuItem(
               value: _ImageAction.capture,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -67,8 +67,10 @@ extension _ChatImages on ChatViewState {
         final Uint8List bytes;
         if (action == _ImageAction.capture) {
           try {
-            captured = await PrivatePhoto.capture(
-                _photoLabel('Scatta foto', 'Take photo'));
+            captured = AppPlatform.isAndroid || AppPlatform.isIOS
+                ? await PrivatePhoto.capture(
+                    _photoLabel('Scatta foto', 'Take photo'))
+                : await showWebcamDialog(context);
           } on PlatformException catch (e) {
             if (mounted && current()) {
               _showComposerFailureSnackbar(e.code == 'denied'
@@ -155,7 +157,10 @@ extension _ChatImages on ChatViewState {
                             MaterialLocalizations.of(ctx).cancelButtonLabel)),
                     FilledButton(
                         onPressed: () => Navigator.pop(ctx, true),
-                        child: Text(AppStrings.t(ctx, 'share'))),
+                        child: Text(AppPlatform.isLinux
+                            ? _photoLabel(
+                                'Salva PNG cifrato', 'Save encrypted PNG')
+                            : AppStrings.t(ctx, 'share'))),
                   ],
                 ));
         if (ok != true || !current()) return;
@@ -173,12 +178,34 @@ extension _ChatImages on ChatViewState {
       if (!current() || export.remoteIdentityId != recipient.identityId) return;
       final png = await compute(ImageCarrier.render, export.bundledText);
       if (!mounted || !current()) return;
-      final result = await SharePlus.instance.share(ShareParams(
-        files: [XFile.fromData(png, mimeType: 'image/png')],
-        fileNameOverrides: ['layergram.png'],
-        sharePositionOrigin: sharePositionOriginForContext(context),
-      ));
-      if (result.status == ShareResultStatus.success && current()) {
+      final file = XFile.fromData(png, mimeType: 'image/png');
+      Future<bool> saveEncrypted() async {
+        final location = await getSaveLocation(
+            suggestedName: 'layergram.png',
+            acceptedTypeGroups: const [
+              XTypeGroup(label: 'PNG', extensions: ['png'])
+            ]);
+        if (location == null || !current()) return false;
+        await file.saveTo(location.path);
+        return true;
+      }
+
+      bool exported;
+      if (AppPlatform.isLinux) {
+        exported = await saveEncrypted();
+      } else {
+        try {
+          final result = await SharePlus.instance.share(ShareParams(
+              files: [file],
+              fileNameOverrides: ['layergram.png'],
+              sharePositionOrigin: sharePositionOriginForContext(context)));
+          exported = result.status == ShareResultStatus.success;
+        } on UnimplementedError {
+          if (!AppPlatform.isWindows || !current()) rethrow;
+          exported = await saveEncrypted();
+        }
+      }
+      if (exported && current()) {
         await controller.markProtocolV3Exported(export);
       }
     } on Object {

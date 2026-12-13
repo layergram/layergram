@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' show max, min;
 
 import 'package:flutter/foundation.dart' show compute, listEquals;
-import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
+import 'package:file_selector/file_selector.dart'
+    show openFile, getSaveLocation, XTypeGroup;
 import 'package:share_plus/share_plus.dart';
 import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/material.dart';
@@ -37,6 +38,7 @@ import '../shell/app_shell_navigation.dart';
 import 'home_controller.dart';
 import 'message_output_mode.dart';
 import 'private_photo.dart';
+import 'webcam_dialog.dart';
 
 part 'chat_images.dart';
 

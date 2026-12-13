@@ -32,6 +32,28 @@ chat window. Physical-device checks should cover screenshots with protection
 on and off, screen recording, switching apps, permission denial, cancellation
 and checking the photo library after both cancellation and sharing.
 
+## Webcam on macOS, Windows and Linux
+
+Use **Take photo** in the same menu. Switch cameras before taking the shot
+if needed. The preview stays inside the chat window. The desktop camera
+streams a single frame to the encoder on request with audio disabled.
+Layergram creates no plaintext photo file and makes no photo library write.
+The reduced preview, confirmation, encryption and chat retention rules are
+the same as on mobile. On Linux, save the encrypted PNG and attach it in
+your transport app. Windows also offers file export if sharing is unimplemented.
+
+A live preview closes on focus loss. With screen protection enabled, Windows
+requests capture exclusion for the app window. Support depends on Windows
+and the capture tool. macOS inherits the existing partial window protection.
+Linux has no guaranteed screenshot blocking. Test the actual capture tools
+on each target before relying on protection.
+
+Linux requires a V4L2 webcam and GStreamer. On Debian-based build hosts
+install `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev` and
+`gstreamer1.0-plugins-good` for the camera backend. Check camera permissions,
+changing devices, unplugging, cancellation, focus loss and import of the
+exported PNG on each desktop target.
+
 ## Security boundary
 
 * Normal mode before session readiness uses a dedicated hybrid image suite.
