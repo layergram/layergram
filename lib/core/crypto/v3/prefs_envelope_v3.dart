@@ -20,12 +20,12 @@ import 'package:cryptography/cryptography.dart';
 
 import 'local_identity_v3.dart';
 import 'public_identity_v3.dart';
+import 'ml_kem_768.dart';
 
 /// Semantic class of one authenticated pre-session (`preFs`) envelope.
 ///
-/// `preFs` is a **classical identity-only** bootstrap. It is deliberately not a
-/// v3 session: it has no forward secrecy and no post-quantum component, and it
-/// is never reported as an established v3 session.
+/// Suite 1 uses classical identity keys. Experimental image suite 2 also
+/// requires ML-KEM. Neither bootstrap provides session forward secrecy.
 enum V3PreFsEnvelopeKind {
   /// One fragment of user text, sealed with the identity X25519 key.
   data(1),
@@ -57,6 +57,7 @@ enum V3PreFsEnvelopeKind {
 final class V3PreFsEnvelope {
   V3PreFsEnvelope._({
     required this.formatVersion,
+    required this.image,
     required this.kind,
     required Uint8List senderIdentityDigest,
     required Uint8List recipientIdentityDigest,
@@ -83,6 +84,7 @@ final class V3PreFsEnvelope {
         _plaintext = plaintext;
 
   final int formatVersion;
+  final bool image;
 
   /// Explicitly authenticated Normal-mode delivery to every installation of
   /// an identity while their device sessions are not all usable in one carrier.
@@ -143,7 +145,7 @@ final class V3PreFsEnvelope {
 
 /// Strict, version/suite/domain-separated codec for the preFs bootstrap.
 ///
-/// Wire shape: `LP1` magic, format version, a reserved classical suite id, an
+/// Wire shape: `LP1` magic, format version, a suite id, an
 /// envelope kind, ordered identity digests, the logical message and context
 /// ids, a random nonce, the fragment shape, a SHA-256 control-fragment binding
 /// and then an AES-256-GCM ciphertext and tag. The whole fixed header is the
@@ -153,7 +155,8 @@ final class V3PreFsEnvelope {
 /// post-FS fence. Version 1 remains readable for in-flight messages.
 /// Version 3 also appends the intended recipient device ID. It is an
 /// authenticated routing restriction for shared-identity installations, not
-/// a device-specific encryption key: the key remains classical identity DH.
+/// a device-specific encryption key. Image suite 2 requires version 2 and
+/// appends its ML-KEM ciphertext to the authenticated header.
 abstract final class V3PreFsEnvelopeCodec {
   static const List<int> magic = <int>[0x4c, 0x50, 0x31]; // "LP1"
   static const int formatVersion = 2;
@@ -164,6 +167,10 @@ abstract final class V3PreFsEnvelopeCodec {
   /// The single reviewed preFs suite: identity X25519 + HKDF-SHA256 +
   /// AES-256-GCM. It is intentionally not a v3 hybrid suite id.
   static const int classicalIdentitySuite = 1;
+  static const int imageSuite = 2;
+  static const int maxImageEnvelope = 9216;
+  static bool isImage(Uint8List bytes) =>
+      bytes.length > 4 && bytes[4] == imageSuite && hasMagic(bytes);
 
   static const int identityDigestBytes = 48;
   static const int messageIdBytes = 16;
@@ -250,6 +257,7 @@ abstract final class V3PreFsEnvelopeCodec {
     Uint8List? controlFragmentDigest,
     required Uint8List plaintext,
     required int timestampUnixSeconds,
+    bool image = false,
     Random? random,
   }) async {
     _validateFragmentShape(
@@ -284,7 +292,16 @@ abstract final class V3PreFsEnvelopeCodec {
       controlFragmentCount: controlFragmentCount,
       controlFragmentDigest: controlFragmentDigest,
     );
-    final effectiveMaxPlaintextBytes = maxEncodedBytes -
+    if (image &&
+        (version != formatVersion ||
+            kind != V3PreFsEnvelopeKind.data ||
+            fragmentCount != 1 ||
+            identityWideNormalFallback)) {
+      throw const FormatException('Invalid image bootstrap');
+    }
+    final effectiveMaxPlaintextBytes = (image
+            ? maxImageEnvelope - MlKem768.ciphertextBytes
+            : maxEncodedBytes) -
         (version == targetedFormatVersion
             ? targetedHeaderBytes
             : version == formatVersion
@@ -329,17 +346,26 @@ abstract final class V3PreFsEnvelopeCodec {
         assembledPlaintextLength: localPlaintext.length,
         timestampUnixSeconds: timestampUnixSeconds,
       );
-      final key = await _deriveKey(
-        localIdentity: localIdentity,
-        remoteIdentity: remoteIdentity,
-        kind: kind,
-        version: version,
-        senderDeviceId: checkedDeviceId,
-        recipientDeviceId: checkedRecipientDeviceId,
-        senderIdentityDigest: sender,
-        recipientIdentityDigest: recipient,
-        contextId: checkedContextId,
-      );
+      late final SecretKey key;
+      if (image) {
+        header[4] = imageSuite;
+        final material = await localIdentity.imageBootstrapKey(
+            remote: remoteIdentity, header: header);
+        header = material.header;
+        key = material.key;
+      } else {
+        key = await _deriveKey(
+          localIdentity: localIdentity,
+          remoteIdentity: remoteIdentity,
+          kind: kind,
+          version: version,
+          senderDeviceId: checkedDeviceId,
+          recipientDeviceId: checkedRecipientDeviceId,
+          senderIdentityDigest: sender,
+          recipientIdentityDigest: recipient,
+          contextId: checkedContextId,
+        );
+      }
       try {
         final box = await _algorithm.encrypt(
           localPlaintext,
@@ -442,8 +468,9 @@ abstract final class V3PreFsEnvelopeCodec {
     required V3PublicIdentity remoteIdentity,
     required Uint8List encoded,
   }) async {
-    if (encoded.length <= legacyHeaderBytes ||
-        encoded.length > maxEncodedBytes) {
+    final image = isImage(encoded);
+    final limit = image ? maxImageEnvelope : maxEncodedBytes;
+    if (encoded.length <= legacyHeaderBytes || encoded.length > limit) {
       throw const FormatException('Invalid Layergram preFs envelope length');
     }
     for (var index = 0; index < magic.length; index++) {
@@ -455,7 +482,11 @@ abstract final class V3PreFsEnvelopeCodec {
     if ((version != targetedFormatVersion &&
             version != formatVersion &&
             version != legacyFormatVersion) ||
-        encoded[4] != classicalIdentitySuite ||
+        (!image && encoded[4] != classicalIdentitySuite) ||
+        (image &&
+            (version != formatVersion ||
+                encoded[5] != V3PreFsEnvelopeKind.data.wireId ||
+                encoded[6] != 0)) ||
         (encoded[6] != 0 &&
             !(version == formatVersion &&
                 encoded[6] == identityWideNormalFallbackFlag &&
@@ -464,11 +495,13 @@ abstract final class V3PreFsEnvelopeCodec {
         'Unsupported Layergram preFs envelope version, suite or flags',
       );
     }
-    final effectiveHeaderBytes = version == targetedFormatVersion
-        ? targetedHeaderBytes
-        : version == formatVersion
-            ? headerBytes
-            : legacyHeaderBytes;
+    final effectiveHeaderBytes = image
+        ? headerBytes + MlKem768.ciphertextBytes
+        : version == targetedFormatVersion
+            ? targetedHeaderBytes
+            : version == formatVersion
+                ? headerBytes
+                : legacyHeaderBytes;
     if (encoded.length <= effectiveHeaderBytes + authenticationTagBytes) {
       throw const FormatException('Invalid Layergram preFs envelope length');
     }
@@ -487,7 +520,8 @@ abstract final class V3PreFsEnvelopeCodec {
         encoded.length - effectiveHeaderBytes - authenticationTagBytes;
     if (ciphertextLength < 1 ||
         ciphertextLength >
-            maxEncodedBytes - effectiveHeaderBytes - authenticationTagBytes ||
+            limit - effectiveHeaderBytes - authenticationTagBytes ||
+        (image && fragmentCount != 1) ||
         assembledPlaintextLength != ciphertextLength ||
         timestamp > _maxCounter ||
         controlFragmentCount > maxFragmentCount) {
@@ -550,17 +584,24 @@ abstract final class V3PreFsEnvelopeCodec {
         expectedRecipient.fillRange(0, expectedRecipient.length, 0);
         expectedContext.fillRange(0, expectedContext.length, 0);
       }
-      final key = await _deriveKey(
-        localIdentity: localIdentity,
-        remoteIdentity: remoteIdentity,
-        kind: kind,
-        version: version,
-        senderDeviceId: senderDeviceId,
-        recipientDeviceId: recipientDeviceId,
-        senderIdentityDigest: sender,
-        recipientIdentityDigest: recipient,
-        contextId: contextId,
-      );
+      final key = image
+          ? (await localIdentity.imageBootstrapKey(
+                  remote: remoteIdentity,
+                  header: Uint8List.sublistView(header, 0, headerBytes),
+                  receivedCiphertext:
+                      Uint8List.sublistView(header, headerBytes)))
+              .key
+          : await _deriveKey(
+              localIdentity: localIdentity,
+              remoteIdentity: remoteIdentity,
+              kind: kind,
+              version: version,
+              senderDeviceId: senderDeviceId,
+              recipientDeviceId: recipientDeviceId,
+              senderIdentityDigest: sender,
+              recipientIdentityDigest: recipient,
+              contextId: contextId,
+            );
       late final Uint8List cleartext;
       try {
         final box = SecretBox(
@@ -596,6 +637,7 @@ abstract final class V3PreFsEnvelopeCodec {
         );
         final envelope = V3PreFsEnvelope._(
           formatVersion: version,
+          image: image,
           kind: kind,
           senderIdentityDigest: sender,
           recipientIdentityDigest: recipient,

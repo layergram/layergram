@@ -1,0 +1,96 @@
+# Encrypted photos • experimental LGI1
+
+Both peers need a v3 identity and a client supporting this format. Open the
+contact's chat and use the image menu to select a JPEG or PNG file. Check
+the reduced preview before sharing. Only the encrypted PNG goes to the share
+sheet. The recipient saves the received file and opens it from the image menu
+in the sender's chat. Long-press an outgoing photo to share its pending sealed
+message again while the journal retains it. Sharing does not prove delivery.
+
+For reliable transfer use the original PNG as an attachment. A messaging
+service may resize or recompress it. Keep the whole square, without markup,
+rotation, filters or cropping. If import fails, request the original PNG.
+The pattern is recognizable and does not conceal that data is being sent.
+The transport can also observe participants, timing and file size.
+
+## Security boundary
+
+* Normal mode before session readiness uses a dedicated hybrid image suite.
+  Ordinary pre-session text stays on its existing classical suite. The gray
+  shield continues to indicate lack of session forward secrecy. Anyone who
+  subsequently obtains the recipient's long-term private identity can decrypt
+  recorded bootstrap images. This includes other installations with those keys.
+  Verify the contact's public identity through a trusted channel.
+* Once ready, Normal and Maximum use the existing v3 application path,
+  device policy, EC Double Ratchet, sparse PQ ratchet, authenticated LMF
+  fragments, replay state and send journal. Newly negotiating devices may
+  have to wait. If the combined ciphertext exceeds one carrier, the send
+  fails before committing an application ratchet step. Maximum requires
+  completed setup and its device pin. No classical fallback is used for images.
+* The first Normal image can carry handshake frames. Exchanges in both
+  directions complete setup. The first message cannot claim an established
+  bidirectional ratchet. A stronger initial forward secrecy requirement needs
+  a separate protocol design, for example authenticated single-use prekeys
+  provisioned before sending.
+* This custom composition needs independent review before production.
+  [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) specifies ML-KEM.
+  ML-KEM alone does not authenticate a sender. Bootstrap sender authentication
+  relies on classical identity DH. There is no post-quantum signature.
+  The [ratchet specification](https://signal.org/docs/specifications/doubleratchet/)
+  describes the distinction between initial key agreement and ratcheting.
+* The app retains the reduced image under ordinary v3 history policy.
+  File pickers, system previews, in-memory buffers and the original source
+  file are beyond the transport's erasure guarantees. The selected file is
+  decoded locally. Review decoder resource limits and platform file caches
+  before release.
+
+## Wire format
+
+The AP3 text field reserves the prefix `LG-photo-1:` followed by standard
+Base64 of a JPEG. Inputs are limited to 16 MiB, 16 million pixels and 8192
+pixels per side. The pixel-only re-encode removes source metadata. The
+longest side is at most 640 pixels and the JPEG budget is at most 5400 bytes,
+reduced for multiple sessions. Textured photos can become small thumbnails.
+Neither original quality nor original bytes are preserved.
+
+The Normal bootstrap uses `i1.` and canonical padded Base64URL of LP1
+version 2, suite 2, single data fragment, flags zero, up to 9216 bytes.
+Append a fresh 1088-byte ML-KEM-768 ciphertext to the ordinary header. Use
+the entire extended header as AES-256-GCM associated data and its SHA-256
+digest as HKDF salt. HKDF-SHA256 takes the 32-byte identity X25519 shared
+secret followed by the 32-byte KEM secret and the ASCII info string
+`layergram/v3/image-bootstrap/v1`. Its 32-byte result encrypts the combined
+AP3 payload with the header nonce. Companion handshake frames retain their
+own authentication. Established sessions use ordinary v3 application tokens.
+
+LGI1 packs the sealed ASCII bundle into 19,872 bytes. Write ASCII LGI1,
+a big-endian unsigned 16-bit length, up to 19,834 bytes of bundle, SHA-256
+of that prefix including the bundle, then random padding. The checksum
+detects damage. Only v3 cryptography authenticates the content.
+
+Encode 96 consecutive 207-byte blocks with Reed–Solomon RS(255,207) over
+the QR GF(256) field. Transmit column first across blocks to spread bursts.
+Each codeword can correct up to 24 erroneous bytes. Map three bits at a
+time, most significant first, to R, G and B levels 16 or 240 in row-major
+order. A 256 by 256 grid uses 65,280 cells and one unused black row. Each
+cell occupies six by six pixels in a 1536 by 1536 PNG. Decode the central
+samples of each cell and threshold each channel at 128.
+
+## Local verification
+
+Run the following with Flutter dependencies installed.
+
+```sh
+flutter test test/image_carrier_test.dart test/core/crypto/v3 test/features/home test/security
+```
+
+The photo runtime tests accept `LG_IMAGE_TEST_MLKEM` pointing to the native
+ML-KEM library and `LAYERGRAM_SCKA_CANDIDATE_LIBRARY` pointing to the native
+SCKA candidate. Without them the runtime tests use test backends.
+
+A full-capacity synthetic payload survived JPEG quality 75 at square sides
+1536, 1280, 1024, 960 and 768 in local Dart and macOS sips trials. The test
+suite also covers two JPEG passes, a damaged strip, excessive damage,
+metadata removal, tampering, replay, retries and session transition.
+These are test points. They do not establish a minimum supported quality.
+Real WhatsApp, mail and device share-sheet paths still need qualification.

@@ -21,6 +21,7 @@ import 'package:base32/base32.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 
+import '../../images/image_format.dart';
 import '../../storage/aux_record_repository.dart';
 import '../../storage/messages_repository_core.dart';
 import '../fs_message_classification.dart';
@@ -139,12 +140,14 @@ final class V3ApplicationMessageExport {
     required this.groupId,
     required Iterable<V3ApplicationMessageTargetExport> targets,
     this.logicalMessageId,
+    this.image = false,
     this.alsoSentIdentityOnly = false,
   }) : targets = List<V3ApplicationMessageTargetExport>.unmodifiable(targets);
 
   final String groupId;
   final List<V3ApplicationMessageTargetExport> targets;
   final String? logicalMessageId;
+  final bool image;
   final bool alsoSentIdentityOnly;
 
   List<V3LmfFrame> get frames => List<V3LmfFrame>.unmodifiable(
@@ -2550,11 +2553,13 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
     var current = group;
     final plaintext = current.plaintext;
     String? logicalMessageId;
+    var image = false;
     var alsoSentIdentityOnly = false;
     if (current.kind == V3LmfFrameKind.application) {
       try {
         final payload = V3ApplicationPayloadCodec.decode(plaintext);
         logicalMessageId = payload.stableMessageId;
+        image = ImageFormatV1.matches(payload.text);
         alsoSentIdentityOnly = payload.alsoSentIdentityOnly;
       } on FormatException {
         // Generic runtime sends need not contain an AP3 chat payload.
@@ -2619,6 +2624,7 @@ final class V3ApplicationSessionRuntime implements V3ApplicationRuntimeSession {
       groupId: current.groupId,
       targets: targets,
       logicalMessageId: logicalMessageId,
+      image: image,
       alsoSentIdentityOnly: alsoSentIdentityOnly,
     );
   }

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
+import 'package:flutter/foundation.dart' show compute, listEquals;
+import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
+import 'package:share_plus/share_plus.dart';
 import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +18,9 @@ import '../../core/crypto/models.dart';
 import '../../core/crypto/stego_encoder.dart';
 import '../../core/crypto/v3/application_chat_bridge_v3.dart';
 import '../../core/crypto/v3/lmf_v3.dart';
+import '../../core/images/image_carrier.dart';
+import '../../core/crypto/v3/application_payload_v3.dart';
+import '../../core/crypto/v3/local_identity_v3.dart' show V3HandshakeMode;
 import '../../core/providers.dart';
 import '../../l10n/app_strings.dart';
 import '../../ui/fs_info_sheet.dart';
@@ -30,6 +36,8 @@ import '../identities/identities_controller.dart';
 import '../shell/app_shell_navigation.dart';
 import 'home_controller.dart';
 import 'message_output_mode.dart';
+
+part 'chat_images.dart';
 
 class ChatView extends ConsumerStatefulWidget {
   const ChatView({
@@ -177,6 +185,7 @@ class ChatViewState extends ConsumerState<ChatView> {
   bool _dirtySinceEncode = true;
   bool _sending = false;
   bool _exporting = false;
+  void _setImageBusy(bool busy) => setState(() => _exporting = busy);
   OverlayEntry? _exportToastEntry;
   Timer? _exportToastTimer;
   int? _exactCoverMissingCount;
@@ -1292,6 +1301,7 @@ class ChatViewState extends ConsumerState<ChatView> {
           )
         : const RelativeRect.fromLTRB(100, 100, 100, 100);
 
+    final photo = ImagePayload.preview(displayText) != null;
     final hasCover = message.rawSource != null && message.rawSource!.isNotEmpty;
 
     showMenu(
@@ -1309,26 +1319,28 @@ class ChatViewState extends ConsumerState<ChatView> {
               ],
             ),
           ),
-        PopupMenuItem(
-          value: 'copy',
-          child: Row(
-            children: [
-              const Icon(Icons.copy_outlined, size: 20),
-              const SizedBox(width: 12),
-              Text(t(context, 'copy')),
-            ],
+        if (!photo)
+          PopupMenuItem(
+            value: 'copy',
+            child: Row(
+              children: [
+                const Icon(Icons.copy_outlined, size: 20),
+                const SizedBox(width: 12),
+                Text(t(context, 'copy')),
+              ],
+            ),
           ),
-        ),
-        PopupMenuItem(
-          value: 'share',
-          child: Row(
-            children: [
-              const Icon(Icons.ios_share_outlined, size: 20),
-              const SizedBox(width: 12),
-              Text(t(context, 'share')),
-            ],
+        if (!photo || message.direction == 'outgoing')
+          PopupMenuItem(
+            value: 'share',
+            child: Row(
+              children: [
+                const Icon(Icons.ios_share_outlined, size: 20),
+                const SizedBox(width: 12),
+                Text(t(context, 'share')),
+              ],
+            ),
           ),
-        ),
         PopupMenuItem(
           value: 'delete',
           child: Row(
@@ -1367,7 +1379,11 @@ class ChatViewState extends ConsumerState<ChatView> {
           break;
         case 'share':
           if (!mounted) return;
-          await shareTextExternally(context, displayText);
+          if (photo) {
+            await _imageAction(_ImageAction.retry, recordId: message.id);
+          } else {
+            await shareTextExternally(context, displayText);
+          }
           break;
         case 'delete':
           if (!menuContext.mounted) return;
@@ -2283,6 +2299,7 @@ class ChatViewState extends ConsumerState<ChatView> {
           ],
         ),
         actions: [
+          if (_usesProtocolV3) _imageMenu(),
           IconButton(
             tooltip: t(context, 'search'),
             icon: Icon(_isSearching ? Icons.search_off : Icons.search),
@@ -2706,6 +2723,7 @@ class ChatViewState extends ConsumerState<ChatView> {
                               ? t(context, 'security.fs.cls.negotiation')
                               : strippedDisplayText;
 
+                          final photo = ImagePayload.preview(displayText);
                           final isSearchMatch =
                               _isSearching && _searchMatchIds.contains(m.id);
                           final isCurrentMatch = isSearchMatch &&
@@ -2785,37 +2803,41 @@ class ChatViewState extends ConsumerState<ChatView> {
                                           ? CrossAxisAlignment.start
                                           : CrossAxisAlignment.end,
                                       children: [
-                                        _shouldLinkify(displayText)
-                                            ? Linkify(
-                                                onOpen: (link) async {
-                                                  final url =
-                                                      Uri.parse(link.url);
-                                                  if (await canLaunchUrl(url)) {
-                                                    await launchUrl(url,
-                                                        mode: LaunchMode
-                                                            .externalApplication);
-                                                  }
-                                                },
-                                                text: displayText,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyMedium,
-                                                linkStyle: TextStyle(
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                                  decoration:
-                                                      TextDecoration.underline,
+                                        if (photo != null)
+                                          _PhotoPreview(bytes: photo)
+                                        else
+                                          _shouldLinkify(displayText)
+                                              ? Linkify(
+                                                  onOpen: (link) async {
+                                                    final url =
+                                                        Uri.parse(link.url);
+                                                    if (await canLaunchUrl(
+                                                        url)) {
+                                                      await launchUrl(url,
+                                                          mode: LaunchMode
+                                                              .externalApplication);
+                                                    }
+                                                  },
+                                                  text: displayText,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .bodyMedium,
+                                                  linkStyle: TextStyle(
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .primary,
+                                                    decoration: TextDecoration
+                                                        .underline,
+                                                  ),
+                                                  options: const LinkifyOptions(
+                                                      humanize: false),
+                                                )
+                                              : Text(
+                                                  displayText,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .bodyMedium,
                                                 ),
-                                                options: const LinkifyOptions(
-                                                    humanize: false),
-                                              )
-                                            : Text(
-                                                displayText,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyMedium,
-                                              ),
                                         const SizedBox(height: 6),
                                         Row(
                                           mainAxisSize: MainAxisSize.min,

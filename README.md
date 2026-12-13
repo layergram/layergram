@@ -54,12 +54,19 @@ post-quantum protection. It combines X25519 with ML-KEM-768, keeps Layergram
 serverless and transport-agnostic, and carries messages through the same three
 user-facing forms: direct text, deep link, and zero-width steganography.
 
-In Normal mode, initial messages can use an explicitly classified identity-key
+In Normal mode, initial text messages can use an explicitly classified identity-key
 bootstrap while the hybrid session is negotiated through ordinary messages.
 These initial messages are classically encrypted and authenticated, but have
 **neither forward secrecy nor post-quantum protection**. Their gray message
 shield remains gray after the conversation becomes active. Maximum mode still
 requires its hybrid session before application data can be sent.
+
+**Experimental encrypted photos** are available from the image menu in a v3
+chat. Both peers need this branch. Normal mode can send a reduced photo
+immediately with a fresh ML-KEM-768 encapsulation and identity X25519.
+The first photo has no session forward secrecy. Later photos use the
+established v3 ratchet. See [encrypted photos](docs/ENCRYPTED_IMAGES.md)
+for transport limits, the wire format and the security review still needed.
 
 **Protocol v3 is active in Layergram 2.0 and later.** Its security design,
 implementation, test evidence, migration contract, and release tooling remain

@@ -20,6 +20,7 @@ import 'package:crypto/crypto.dart' as crypto;
 
 import '../stego_encoder.dart';
 import '../stego_decoder.dart';
+import '../../images/image_format.dart';
 import '../../storage/messages_repository_core.dart';
 import '../fs_security_mode.dart';
 import '../fs_message_classification.dart';
@@ -36,6 +37,7 @@ import 'identity_v3_adapter.dart';
 import 'key_schedule_v3.dart';
 import 'lmf_v3.dart';
 import 'local_identity_v3.dart';
+import 'ml_kem_768.dart';
 import 'prefs_bootstrap_v3.dart';
 import 'prefs_envelope_v3.dart';
 import 'public_identity_v3.dart';
@@ -45,9 +47,8 @@ enum V3ChatCarrierMode { text, link, steganography }
 /// Outbound purpose of one carrier export.
 ///
 /// [preFs] is the explicitly authorised Normal-mode pre-session bootstrap: the
-/// user text plus handshake control travel together, and the text itself is
-/// only identity-encrypted (`preFs`), never forward secret and never
-/// post-quantum.
+/// user data and handshake control can travel together. Ordinary text uses
+/// classical identity keys. Image suite 2 adds ML-KEM. Neither has session FS.
 enum V3ChatOutboundPurpose { handshake, preFs, application, acknowledgement }
 
 enum V3ChatContactSecurityPhase {
@@ -233,8 +234,7 @@ final class V3ChatOutboundExport {
 
   bool get isMultipart => parts.length > 1;
 
-  /// True when some user text is carried by the classical identity-only preFs
-  /// bootstrap instead of an established v3 session.
+  /// True for pre-session data, including hybrid image bootstrap.
   bool get carriesPreFs => preFsMetadata != null;
 
   /// Clipboard-friendly bundle. Every non-empty line remains independently
@@ -676,10 +676,21 @@ final class V3ApplicationChatBridge {
     V3SessionEligibilityResolver? eligibilityForContact,
     Object? maxCarrierCharacters = V3LmfFrameCodec.portableShareCharacterLimit,
   }) async {
-    final carrierLimit = _effectiveCarrierLimit(
-      carrierMode,
-      _normalizedCarrierLimit(maxCarrierCharacters),
-    );
+    final image = ImageFormatV1.matches(text);
+    if (image &&
+        (_restricted ||
+            carrierMode != V3ChatCarrierMode.text ||
+            text.length >
+                ImageFormatV1.prefix.length +
+                    ImageFormatV1.maxBytes * 4 ~/ 3)) {
+      throw const FormatException('Unsupported image export');
+    }
+    final carrierLimit = image
+        ? ImageFormatV1.capacity
+        : _effectiveCarrierLimit(
+            carrierMode,
+            _normalizedCarrierLimit(maxCarrierCharacters),
+          );
     eligibilityPolicy =
         eligibilityForContact?.call(contact) ?? eligibilityPolicy;
     if (eligibilityPolicy?.isValid == false) {
@@ -739,6 +750,10 @@ final class V3ApplicationChatBridge {
           bootstrapUnreadyHandshakeIds.length < selectedSessions.length;
     }
     if (!hasSelectedModeSession) {
+      if (image &&
+          (mode == V3HandshakeMode.maximum || !_preFsBootstrapEnabled)) {
+        throw StateError('Complete the secure session first');
+      }
       if (text.isEmpty) {
         // Transporting handshake/FS control never requires a blank user send:
         // the caller can simply retransmit pending control on its own.
@@ -810,7 +825,8 @@ final class V3ApplicationChatBridge {
     // the established sessions intact and let their next messages use FS once
     // the parallel handshake has finished. The identity-only downgrade of
     // this particular message is authenticated and displayed as a gray shield.
-    if (_preFsBootstrapEnabled &&
+    if (!image &&
+        _preFsBootstrapEnabled &&
         mode == V3HandshakeMode.normal &&
         text.isNotEmpty) {
       final newDeviceReplies = await _pendingRepliesForNewDevices(
@@ -934,7 +950,8 @@ final class V3ApplicationChatBridge {
         runtime: _runtime,
         preFsPendingStore: _preFsPendingStoreValue,
         remoteIdentityDigest: selectedSessions.first.remoteIdentityDigest,
-        allowCombinedCarrier: everyReadySessionSupportsCombinedCarrier,
+        allowCombinedCarrier:
+            !image && everyReadySessionSupportsCombinedCarrier,
         carrierMode: carrierMode,
         coverText: coverText,
         maxTotalCharacters: carrierLimit,
@@ -1087,11 +1104,14 @@ final class V3ApplicationChatBridge {
         preferredHandshakeIds == null || identityWideNormalFallback
             ? 0
             : V3PreFsEnvelopeCodec.deviceIdBytes;
-    final envelopeBudget = _preFsEnvelopeBudget(
-      carrierMode,
-      maxCarrierCharacters: maxCarrierCharacters,
-      coverText: coverText,
-    );
+    final image = ImageFormatV1.matches(text);
+    final envelopeBudget = image
+        ? V3PreFsEnvelopeCodec.maxImageEnvelope - MlKem768.ciphertextBytes
+        : _preFsEnvelopeBudget(
+            carrierMode,
+            maxCarrierCharacters: maxCarrierCharacters,
+            coverText: coverText,
+          );
     if (envelopeBudget <=
         V3PreFsEnvelopeCodec.headerBytes +
             extraTargetHeaderBytes +
@@ -1276,6 +1296,7 @@ final class V3ApplicationChatBridge {
             ? V3PreFsCarrierBudget.tokenPrefix.length
             : 'layergram://p/'.length;
         var remaining = maxCarrierCharacters -
+            (image ? 2 + ((MlKem768.ciphertextBytes * 4 + 2) ~/ 3) : 0) -
             tokenPrefixLength -
             _unpaddedBase64Length(envelopeBytes);
         final frameBytes = <Uint8List>[];
@@ -1431,6 +1452,7 @@ final class V3ApplicationChatBridge {
         );
       }
       final envelope = await V3PreFsEnvelopeCodec.seal(
+        image: image,
         localIdentity: local,
         remoteIdentity: remote,
         senderDeviceId: _runtime.localDeviceId,
@@ -1625,14 +1647,20 @@ final class V3ApplicationChatBridge {
   /// restart never requires regenerating handshake or ratchet cryptography.
   Future<List<V3ChatOutboundExport>> pendingExportsForContact({
     required RemoteIdentity contact,
+    bool imagesOnly = false,
     required V3ChatCarrierMode carrierMode,
     String coverText = '',
     Object? maxCarrierCharacters = V3LmfFrameCodec.portableShareCharacterLimit,
   }) async {
-    final carrierLimit = _effectiveCarrierLimit(
-      carrierMode,
-      _normalizedCarrierLimit(maxCarrierCharacters),
-    );
+    if (imagesOnly && carrierMode != V3ChatCarrierMode.text) {
+      throw const FormatException();
+    }
+    final carrierLimit = imagesOnly
+        ? ImageFormatV1.capacity
+        : _effectiveCarrierLimit(
+            carrierMode,
+            _normalizedCarrierLimit(maxCarrierCharacters),
+          );
     final remote = V3IdentityAdapter.fromRemoteIdentity(contact);
     final mode = modeForContact(contact);
     final policy = eligibilityForContact(contact);
@@ -1702,14 +1730,17 @@ final class V3ApplicationChatBridge {
       }
     }
 
-    final preFsExports = await _preFsPendingExportsForContact(
-      contact: contact,
-      remote: remote,
-      carrierMode: carrierMode,
-      coverText: coverText,
-      policyRevision: policy?.revision ?? 0,
-      maxCarrierCharacters: carrierLimit,
-    );
+    final preFsExports = imagesOnly && mode == V3HandshakeMode.maximum
+        ? <V3ChatOutboundExport>[]
+        : await _preFsPendingExportsForContact(
+            imagesOnly: imagesOnly,
+            contact: contact,
+            remote: remote,
+            carrierMode: carrierMode,
+            coverText: coverText,
+            policyRevision: policy?.revision ?? 0,
+            maxCarrierCharacters: carrierLimit,
+          );
     exports.addAll(preFsExports);
     final preFsByMessageId = <String, V3ChatOutboundExport>{
       for (final export in preFsExports)
@@ -1723,6 +1754,7 @@ final class V3ApplicationChatBridge {
       for (final session in sessions) session.sessionId: session,
     };
     for (final message in await _runtime.pendingMessageExports()) {
+      if (imagesOnly != message.image) continue;
       if (message.targets.isEmpty ||
           !message.targets.every(
             (target) => sessionIds.contains(target.sessionId),
@@ -1733,6 +1765,15 @@ final class V3ApplicationChatBridge {
           .map((target) => sessionsById[target.sessionId])
           .whereType<V3CompletedHandshakeSession>()
           .toList(growable: false);
+      if (imagesOnly &&
+          targetSessions.any((session) =>
+              session.mode != mode ||
+              (policy?.excludedHandshakeIds.contains(session.handshakeId) ??
+                  false) ||
+              (mode == V3HandshakeMode.maximum &&
+                  session.remoteDeviceId != policy?.maximumRemoteDeviceId))) {
+        continue;
+      }
       final supportsCombinedCarrier = !_restricted &&
           mode == V3HandshakeMode.normal &&
           targetSessions.length == message.targets.length &&
@@ -1750,7 +1791,7 @@ final class V3ApplicationChatBridge {
         runtime: _runtime,
         preFsPendingStore: _preFsPendingStoreValue,
         remoteIdentityDigest: targetSessions.first.remoteIdentityDigest,
-        allowCombinedCarrier: supportsCombinedCarrier,
+        allowCombinedCarrier: !imagesOnly && supportsCombinedCarrier,
         carrierMode: carrierMode,
         coverText: coverText,
         maxTotalCharacters: carrierLimit,
@@ -1791,6 +1832,11 @@ final class V3ApplicationChatBridge {
         exports.add(applicationExport);
       }
     }
+    if (imagesOnly) {
+      exports.removeWhere((e) =>
+          e.purpose != V3ChatOutboundPurpose.application &&
+          e.purpose != V3ChatOutboundPurpose.preFs);
+    }
     return List<V3ChatOutboundExport>.unmodifiable(exports);
   }
 
@@ -1800,6 +1846,7 @@ final class V3ApplicationChatBridge {
   /// byte. Parts sealed for another mode stay pending untouched instead of
   /// being silently dropped or re-sealed.
   Future<List<V3ChatOutboundExport>> _preFsPendingExportsForContact({
+    required bool imagesOnly,
     required RemoteIdentity contact,
     required V3PublicIdentity remote,
     required V3ChatCarrierMode carrierMode,
@@ -1813,6 +1860,9 @@ final class V3ApplicationChatBridge {
     final grouped = <String, List<V3PreFsPendingEntry>>{};
     var deferred = 0;
     for (final entry in entries) {
+      if (V3PreFsEnvelopeCodec.isImage(entry.envelopeBytes) != imagesOnly) {
+        continue;
+      }
       if (entry.carrierMode != carrierMode.name) {
         deferred++;
         continue;
@@ -1897,6 +1947,7 @@ final class V3ApplicationChatBridge {
   }
 
   Future<V3ChatInboundResult> receiveCarrier({
+    bool imageOnly = false,
     required String carrier,
     required Iterable<RemoteIdentity> contacts,
     required V3HandshakeModeResolver modeForContact,
@@ -1908,7 +1959,26 @@ final class V3ApplicationChatBridge {
     DateTime? receivedAt,
     int? nowUnixSeconds,
   }) async {
+    if (imageOnly && (carrier.length > ImageFormatV1.capacity || _restricted)) {
+      throw const FormatException('Unsupported image carrier');
+    }
     final decodedCarrier = _decodeCarrier(carrier);
+    if (imageOnly) {
+      final bootstrap = decodedCarrier.preFsEnvelopes;
+      if (decodedCarrier.mode != V3ChatCarrierMode.text ||
+          decodedCarrier.isCombined ||
+          bootstrap.length > 1 ||
+          (bootstrap.isNotEmpty &&
+              (!carrier.startsWith('i1.') ||
+                  !V3PreFsEnvelopeCodec.isImage(bootstrap.single))) ||
+          decodedCarrier.frames.any((f) =>
+              f.metadata.kind !=
+              (bootstrap.isEmpty
+                  ? V3LmfFrameKind.application
+                  : V3LmfFrameKind.handshake))) {
+        throw const FormatException('Unsupported image carrier');
+      }
+    }
     final effectiveResponseMode = responseCarrierMode ?? decodedCarrier.mode;
     final effectiveAcknowledgementCover = acknowledgementCoverText.isNotEmpty
         ? acknowledgementCoverText
@@ -1950,6 +2020,9 @@ final class V3ApplicationChatBridge {
         receivedAt: receivedAt,
         nowUnixSeconds: nowUnixSeconds,
       );
+      if (imageOnly && result.status == V3ChatInboundStatus.invalid) {
+        return result;
+      }
       producedResponses.addAll(result.responses);
       selected = _preferInboundResult(selected, result);
     }
@@ -2575,6 +2648,10 @@ final class V3ApplicationChatBridge {
           contact: contact.model,
           preFs: metadata,
         );
+      }
+      if (envelope.image != ImageFormatV1.matches(payload.text)) {
+        return V3ChatInboundResult(
+            status: V3ChatInboundStatus.invalid, contact: contact.model);
       }
       final payloadSender = payload.senderIdentityDigest;
       final payloadRecipient = payload.recipientIdentityDigest;

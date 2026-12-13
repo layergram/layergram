@@ -153,6 +153,7 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
+            expect(find.byIcon(Icons.image_outlined), findsOneWidget);
             final secret = find.byType(TextField).last;
             await tester.tap(find.byIcon(Icons.copy_outlined).last);
             await tester.pumpAndSettle();
@@ -750,7 +751,8 @@ final class _BoundaryChatMeta extends ChatMetaRepository {
   _BoundaryChatMeta() : super(identityId: 'boundary-ui');
 
   @override
-  Future<Map<String, dynamic>?> getChatSettings({required String chatId}) async =>
+  Future<Map<String, dynamic>?> getChatSettings(
+          {required String chatId}) async =>
       null;
 
   @override
@@ -796,6 +798,7 @@ final class _BoundaryExportController extends HomeController {
   }) async {}
   @override
   Future<List<V3ChatOutboundExport>> restorePendingProtocolV3Exports({
+    bool imagesOnly = false,
     required RemoteIdentity contact,
     required V3ChatCarrierMode carrierMode,
     String coverText = '',

@@ -241,6 +241,7 @@ class HomeController {
   }
 
   Future<List<V3ChatOutboundExport>> restorePendingProtocolV3Exports({
+    bool imagesOnly = false,
     required RemoteIdentity contact,
     required V3ChatCarrierMode carrierMode,
     String coverText = '',
@@ -249,6 +250,7 @@ class HomeController {
     final bridge = await _protocolV3Bridge();
     if (bridge == null) return const [];
     return bridge.pendingExportsForContact(
+      imagesOnly: imagesOnly,
       contact: contact,
       carrierMode: carrierMode,
       coverText: coverText,
@@ -1019,18 +1021,25 @@ class HomeController {
     return v2 ?? const DecodeOutcome.noData();
   }
 
+  Future<DecodeOutcome?> receiveImage(String carrier, RemoteIdentity contact) =>
+      _tryDecodeProtocolV3(carrier, imageContact: contact);
+
   Future<DecodeOutcome?> _tryDecodeProtocolV3(
     String source, {
+    RemoteIdentity? imageContact,
     String? hintContactId,
   }) async {
     final bridge = await _protocolV3Bridge();
     if (bridge == null) return null;
-    final contacts = await _contactsByPriority(hintContactId);
+    final contacts = imageContact == null
+        ? await _contactsByPriority(hintContactId)
+        : [imageContact];
     if (contacts.where(isProtocolV3Contact).isEmpty) return null;
 
     late final V3ChatInboundResult inbound;
     try {
       inbound = await bridge.receiveCarrier(
+        imageOnly: imageContact != null,
         carrier: source,
         contacts: contacts,
         modeForContact: bridge.modeForContact,

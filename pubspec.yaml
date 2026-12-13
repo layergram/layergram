@@ -39,6 +39,9 @@ dependencies:
   archive: ^4.0.0
   ffi: ^2.2.0
   android_intent_plus: ^5.0.0
+  file_selector: ^1.1.0
+  image: ^4.9.1
+  zxing_lib: ^1.1.4
 
 dev_dependencies:
   xml: ^7.0.1
