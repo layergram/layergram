@@ -9,6 +9,7 @@ import 'package:layergram/core/crypto/models.dart';
 import 'package:layergram/core/crypto/sealed_map_cipher.dart';
 import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/messages_repository.dart';
+import 'package:layergram/core/storage/message_archive.dart';
 
 void main() {
   late Directory tmp;
@@ -46,6 +47,33 @@ void main() {
   tearDown(() async {
     await Hive.close();
     await tmp.delete(recursive: true);
+  });
+
+  test('padding bands hide small changes and bound aggregate overhead', () {
+    final minimum = MessageArchive.paddedMinimum;
+    expect(minimum(100), minimum(8100));
+    expect(minimum(270000), minimum(291000));
+    expect(minimum(5400000), minimum(5700000));
+    const maxBlock = 96 * 1024 + 44;
+    for (final n in [
+      28,
+      8192,
+      8193,
+      65536,
+      maxBlock - 1,
+      maxBlock,
+      maxBlock + 1,
+      131072,
+      262143,
+      262144,
+      1 << 20,
+      1 << 24,
+      (1 << 28) + 1
+    ]) {
+      final padded = minimum(n);
+      expect(padded, inInclusiveRange(n, n + 1048575));
+      expect(padded > maxBlock, n > maxBlock);
+    }
   });
 
   test(

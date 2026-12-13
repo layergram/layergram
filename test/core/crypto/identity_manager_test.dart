@@ -8,6 +8,7 @@ import 'package:hive/hive.dart';
 import 'package:layergram/core/crypto/identity_manager.dart';
 import 'package:layergram/core/crypto/models.dart';
 import 'package:layergram/core/crypto/seed_service.dart';
+import 'package:layergram/core/crypto/sealed_map_cipher.dart';
 import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/local_identity_vault.dart';
 import 'package:layergram/core/storage/local_storage_security_service.dart';
@@ -15,10 +16,14 @@ import 'package:layergram/core/storage/secure_storage.dart';
 import 'package:layergram/core/storage/messages_repository.dart';
 
 class InMemorySecureStorageService extends SecureStorageService {
+  bool rejectWrites = false;
   final Map<String, String> _values = <String, String>{};
 
   @override
   Future<void> write(String key, String value) async {
+    if (rejectWrites) {
+      throw StateError('Secure storage temporarily unavailable');
+    }
     _values[key] = value;
   }
 
@@ -230,8 +235,32 @@ void main() {
           direction: 'incoming',
           timestamp: 42,
           text: 'retained'));
+      final ctx = (await storageSecurity.contextForIdentity('owner'))!;
+      final contacts = Hive.box<Map>(LocalDatabase.identitiesBoxName);
+      final meta = Hive.box<Map>(LocalDatabase.chatMetaBoxName);
+      final contactsId = 'r|${ctx.scopeToken}';
+      final metaId = 't|${ctx.scopeToken}';
+      final contact = {
+        'encryptedRecord': await SealedMapCipher.encrypt(record: {
+          'contacts': ['one']
+        }, key: ctx.contactsKey)
+      };
+      final chat = {
+        'encryptedRecord': await SealedMapCipher.encrypt(
+            record: {'pinned': 42}, key: ctx.chatMetaKey)
+      };
+      await contacts.put(contactsId, contact);
+      await meta.put(metaId, chat);
+      final messages = Hive.box<Map>(LocalDatabase.messagesBoxName);
+      final auxId = 'm|${ctx.scopeToken}|rAAAAAAAAAAAAAAAAAAAAAA';
+      final aux = {...contact, 'a': true, '_rid': 'legacy'};
+      await messages.put(auxId, aux);
+      ctx.destroy();
       await secureStorage.delete('layergram_storage_layout_version');
       await storageSecurity.ensureCurrentLayout();
+      expect(contacts.get(contactsId), contact);
+      expect(meta.get(metaId), chat);
+      expect(messages.get(auxId), aux);
       expect((await (await open()).getAllMessages()).single.text, 'retained');
     });
 
@@ -254,6 +283,16 @@ void main() {
       await Hive.box<Map>(LocalDatabase.chatMetaBoxName)
           .put('legacy-meta', {'plaintext': true});
 
+      secureStorage.rejectWrites = true;
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(
+          Hive.box<Map>(LocalDatabase.identitiesBoxName)
+              .get('__local_identity__'),
+          legacyIdentity);
+      expect(
+          await secureStorage.read('layergram_storage_layout_version'), isNull);
+      secureStorage.rejectWrites = false;
       await storageSecurity.ensureCurrentLayout();
 
       final migrated = await vault.read();

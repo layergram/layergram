@@ -117,12 +117,30 @@ class MessageArchive {
     }
   }
 
+  // Quantize the total before choosing random block lengths. Two histories
+  // in the same band then have the same size distribution even if an observer
+  // can count and sum every block. Include nonce and tag in the calculation.
+  static int paddedMinimum(int sealedBytes) {
+    if (sealedBytes <= _limit + 44) {
+      for (final kib in const [8, 16, 32, 48, 64, 80, 88, 92]) {
+        final ceiling = kib * 1024 + 44;
+        if (sealedBytes <= ceiling) return ceiling;
+      }
+      // Keep randomized padding near the single-block limit instead of
+      // turning every nearly full envelope into a fixed-size marker.
+      return sealedBytes;
+    }
+    // Eight steps per doubling. Bound the maximum cost on very large stores.
+    final step = (1 << (sealedBytes.bitLength - 4)).clamp(32768, 1048576);
+    return ((sealedBytes + step - 1) ~/ step) * step;
+  }
+
   // JSON whitespace is inside the authenticated ciphertext and remains
   // compatible with legacy sealed-map readers. Match auxiliary envelope sizes,
   // accounting for their extra 16-byte record ID.
   Future<Uint8List> _seal(Uint8List json, SecretKey key, List<int> sizes,
       {List<int> aad = const []}) async {
-    var remaining = json.length + 28;
+    var remaining = paddedMinimum(json.length + 28);
     while (remaining > _limit + 44) {
       final length = AuxRecordCipher.pickPaddingTarget(0) + 44;
       sizes.add(length);

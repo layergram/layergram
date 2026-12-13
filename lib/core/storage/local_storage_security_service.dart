@@ -63,30 +63,41 @@ class LocalStorageSecurityService {
       final legacyRaw = Hive.box<Map>(LocalDatabase.identitiesBoxName)
           .get('__local_identity__');
       if (legacyRaw != null) {
-        try {
-          await _localIdentityVault.save(LocalIdentity.fromMap(legacyRaw));
-        } catch (_) {}
+        // Never retire the previous identity if secure storage fails.
+        await _localIdentityVault.save(LocalIdentity.fromMap(legacyRaw));
       }
     }
 
     // A missing layout marker alone must never wipe a sealed message
     // history. Preserve opaque envelopes in place, including locked domains.
     // The pre-v2 plaintext layout still needs its original cleanup.
-    final messages = Hive.box<Map>(LocalDatabase.messagesBoxName);
-    final address = RegExp(r'^m\|[A-Za-z0-9_-]{16}\|r[A-Za-z0-9_-]{22}$');
-    final obsolete = messages.keys.where((id) {
-      if (id is! String || !address.hasMatch(id)) return true;
-      final row = messages.get(id);
-      return row == null ||
-          row.length != 1 ||
-          row['encryptedRecord'] is! String;
-    }).toList();
-    await messages.deleteAll(obsolete);
-    await Hive.box<Map>(LocalDatabase.identitiesBoxName).clear();
-    await Hive.box<Map>(LocalDatabase.chatMetaBoxName).clear();
+    await _removeLegacyPlaintext(LocalDatabase.messagesBoxName,
+        RegExp(r'^m\|[A-Za-z0-9_-]{16}\|r[A-Za-z0-9_-]{22}$'),
+        allowLegacyAux: true);
+    await _removeLegacyPlaintext(
+        LocalDatabase.identitiesBoxName, RegExp(r'^r\|[A-Za-z0-9_-]{16}$'));
+    await _removeLegacyPlaintext(
+        LocalDatabase.chatMetaBoxName, RegExp(r'^t\|[A-Za-z0-9_-]{16}$'));
     await _secureStorage.write(_layoutVersionKey, _layoutVersion);
     final masterKey = await _ensureMasterKeyBytes();
     masterKey.fillRange(0, masterKey.length, 0);
+  }
+
+  Future<void> _removeLegacyPlaintext(String name, RegExp address,
+      {bool allowLegacyAux = false}) async {
+    final box = Hive.box<Map>(name);
+    final obsolete = box.keys.where((id) {
+      if (id is! String || !address.hasMatch(id)) return true;
+      final row = box.get(id);
+      if (row == null || row['encryptedRecord'] is! String) return true;
+      if (row.length == 1) return false;
+      return !allowLegacyAux ||
+          row.keys.any((key) =>
+              key != 'encryptedRecord' && key != '_rid' && key != 'a') ||
+          (row.containsKey('_rid') && row['_rid'] is! String) ||
+          (row.containsKey('a') && row['a'] != true);
+    }).toList();
+    await box.deleteAll(obsolete);
   }
 
   Future<LocalStorageContext?> contextForIdentity(String identityId) async {
