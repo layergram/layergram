@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
+import 'private_image_scope.dart';
 
 import '../../core/images/image_carrier.dart';
 import '../../core/images/full_image.dart';
@@ -11,13 +12,14 @@ enum CoverSource { file, camera, lake, waves }
 
 Future<({CoverSource source, CoverMode mode})?> showCoverPicker(
     BuildContext context,
-    {CoverMode? replacing,
+    {PrivateImageScope? scope,
+    CoverMode? replacing,
     bool original = false,
     bool automatic = false}) async {
   final italian = Localizations.localeOf(context).languageCode == 'it';
   String labelFor(String it, String en) => italian ? it : en;
   var mode = original ? CoverMode.exact : replacing ?? CoverMode.jpeg;
-  final source = await showDialog<CoverSource>(
+  final source = await (scope ?? PrivateImageScope()).show<CoverSource>(
     context: context,
     builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
       Widget sample(CoverSource value, String name, String label) => Expanded(
@@ -135,6 +137,7 @@ enum _ReviewAction { change, share }
 /// A cancelled picker returns to that preview without rendering it again.
 Future<Uint8List?> reviewCover(
   BuildContext context, {
+  PrivateImageScope? scope,
   required String sealed,
   Uint8List? body,
   VoidCallback? inspectSecret,
@@ -171,7 +174,7 @@ Future<Uint8List?> reviewCover(
     }
     if (!context.mounted || !current()) return null;
     final png = verified;
-    final action = await showDialog<_ReviewAction>(
+    final action = await (scope ?? PrivateImageScope()).show<_ReviewAction>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(labelFor('Immagine visibile', 'Visible image')),

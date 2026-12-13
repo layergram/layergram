@@ -2988,11 +2988,21 @@ final class V3ApplicationChatBridge {
     return null;
   }
 
-  Future<String?> loadPlaintext(String messageRecordId) =>
-      _loadContent(messageRecordId, false);
+  /// Ordinary history, search and previews never receive a JPEG payload.
+  Future<String?> loadPlaintext(String messageRecordId) async {
+    final text = await _loadContent(messageRecordId, false, previewOnly: true);
+    return text != null && text.startsWith(ImageFormatV1.prefix)
+        ? ImageFormatV1.compactLabel
+        : text;
+  }
 
-  Future<String?> _loadContent(
-      String messageRecordId, bool manifestOnly) async {
+  Future<String?> loadCompactImage(String messageRecordId) async {
+    final text = await _loadContent(messageRecordId, false);
+    return text != null && text.startsWith(ImageFormatV1.prefix) ? text : null;
+  }
+
+  Future<String?> _loadContent(String messageRecordId, bool manifestOnly,
+      {bool previewOnly = false}) async {
     final repository = _requireMessagesRepository();
     final established = await _runtime.loadProjectedPlaintext(
       manifestOnly: manifestOnly,
@@ -3017,7 +3027,21 @@ final class V3ApplicationChatBridge {
                 presentation?.readAtUnixSeconds != null)) {
           return null;
         }
-        return manifestOnly ? record.preFsImageManifest : record.text;
+        if (record.preFsImageManifest != null) {
+          if (record.keyTag != _keyTag ||
+              record.isDeleted ||
+              (record.direction == 'incoming'
+                      ? record.recipientId
+                      : record.senderId) !=
+                  localIdentityId) {
+            return null;
+          }
+          if (!previewOnly && manifestOnly == (record.imageDigest != null)) {
+            return repository.readProtectedImage(
+                record, _repositoryContextLease);
+          }
+        }
+        return manifestOnly ? null : record.text;
       }
     }
     return null;

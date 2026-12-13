@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 abstract final class ImageFormatV1 {
+  static const compactLabel = '🖼 [LGI1]';
   static const prefix = 'LG-photo-1:';
   static const maxBytes = 5400;
   static const capacity = 96 * 207 - 38;
@@ -19,10 +20,13 @@ abstract final class ImageManifest {
     }
     final encoded = text.substring(prefix.length);
     final bytes = base64Url.decode(encoded);
-    if (bytes.length != 64 || base64UrlEncode(bytes) != encoded) {
-      throw const FormatException('Invalid image descriptor');
+    try {
+      if (bytes.length != 64 || base64UrlEncode(bytes) != encoded) {
+        throw const FormatException('Invalid image descriptor');
+      }
+      return base64UrlEncode(bytes.sublist(0, 32));
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
     }
-    bytes.fillRange(32, 64, 0);
-    return base64UrlEncode(bytes.sublist(0, 32));
   }
 }

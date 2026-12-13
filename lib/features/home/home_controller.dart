@@ -38,6 +38,7 @@ import '../../core/crypto/v3/local_identity_v3.dart';
 import '../../core/crypto/v3/public_identity_v3.dart';
 import '../../core/providers.dart';
 import '../../core/images/image_format.dart';
+import '../../core/images/image_carrier.dart';
 import '../../core/crypto/v3/application_payload_v3.dart';
 import 'v3_pending_response_queue.dart';
 
@@ -145,14 +146,39 @@ class HomeController {
         (contact.publicIdentityBase64?.isNotEmpty ?? false);
   }
 
-  Future<V3ApplicationChatBridge?> _protocolV3Bridge() async {
+  Future<V3ApplicationChatBridge?> _protocolV3Bridge(
+      {bool image = false}) async {
+    final owner = ref.read(activeIdentityIdProvider);
+    final epoch = ref.read(identityReloadTokenProvider);
+    final tag = image ? ref.read(effectiveKeyTagProvider) : null;
+    final folder = image ? ref.read(selectedChatFolderIdProvider) : null;
+    bool current() =>
+        !image ||
+        (tag != null &&
+            !ref.read(appNeedsUnlockProvider) &&
+            ref.read(activeIdentityIdProvider) == owner &&
+            ref.read(identityReloadTokenProvider) == epoch &&
+            ref.read(effectiveKeyTagProvider) == tag &&
+            ref.read(selectedChatFolderIdProvider) == folder);
+    if (!current()) return null;
     if (!ref.read(protocolV3MessagingEnabledProvider)) return null;
     final runtime = await ref.read(v3ApplicationSessionRuntimeProvider.future);
-    if (runtime == null) return null;
+    if (runtime == null || !current()) return null;
+    final repository = ref.read(messagesRepositoryProvider);
+    final lease = image ? await repository.acquireContextLease() : null;
+    if (!current()) return null;
+    if (image) {
+      final pp = ref.read(passphraseProvider);
+      if (runtime.localPublicIdentity.identityId !=
+          (pp.isActive ? pp.v3IdentityId : owner)) {
+        return null;
+      }
+    }
     return V3ApplicationChatBridge(
       runtime: runtime,
-      messagesRepository: ref.read(messagesRepositoryProvider),
-      keyTag: await currentKeyTag(),
+      messagesRepository: repository,
+      repositoryContextLease: lease,
+      keyTag: image ? tag : await currentKeyTag(),
     );
   }
 
@@ -202,7 +228,7 @@ class HomeController {
     if (!isProtocolV3Contact(recipient)) {
       throw StateError('Layergram v3 is not available for this contact');
     }
-    final bridge = await _protocolV3Bridge();
+    final bridge = await _protocolV3Bridge(image: ImageFormatV1.matches(text));
     if (bridge == null) {
       throw StateError('Layergram v3 runtime is not available');
     }
@@ -242,8 +268,14 @@ class HomeController {
     return export;
   }
 
+  Future<Uint8List?> openCompactImage(String id) async {
+    final bridge = await _protocolV3Bridge(image: true);
+    final text = await bridge?.loadCompactImage(id);
+    return text == null ? null : ImagePayload.preview(text);
+  }
+
   Future<Uint8List?> openImageBody(String id, {bool forRetry = false}) async {
-    final bridge = await _protocolV3Bridge();
+    final bridge = await _protocolV3Bridge(image: true);
     if (bridge == null) return null;
     return bridge.openImageBody(id, forRetry: forRetry);
   }
@@ -268,7 +300,7 @@ class HomeController {
     String coverText = '',
   }) async {
     if (!isProtocolV3Contact(contact)) return const [];
-    final bridge = await _protocolV3Bridge();
+    final bridge = await _protocolV3Bridge(image: imagesOnly);
     if (bridge == null) return const [];
     return bridge.pendingExportsForContact(
       imagesOnly: imagesOnly,
@@ -757,6 +789,11 @@ class HomeController {
         message.readAt != null) {
       return null;
     }
+    if (message.isV3Encrypted &&
+        (message.text == ImageFormatV1.compactLabel ||
+            (message.text?.startsWith(ImageFormatV1.prefix) ?? false))) {
+      return ImageFormatV1.compactLabel;
+    }
     if (message.imageDigest != null && message.isV3Encrypted) {
       return ImageManifest.label;
     }
@@ -773,6 +810,9 @@ class HomeController {
       final bridge = await _protocolV3Bridge();
       if (bridge == null) return null;
       final plaintext = await bridge.loadPlaintext(message.id);
+      if (plaintext == ImageFormatV1.compactLabel) {
+        return ImageFormatV1.compactLabel;
+      }
       if (plaintext != null &&
           message.direction == 'incoming' &&
           message.deleteAfterRead &&
@@ -1055,7 +1095,7 @@ class HomeController {
     Uint8List? imageBody,
     String? hintContactId,
   }) async {
-    final bridge = await _protocolV3Bridge();
+    final bridge = await _protocolV3Bridge(image: imageContact != null);
     if (bridge == null) return null;
     final contacts = imageContact == null
         ? await _contactsByPriority(hintContactId)

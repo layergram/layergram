@@ -43,6 +43,10 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
     channel = MethodChannel(messenger, "layergram/private_photo").also { api ->
       api.setMethodCallHandler { call, result ->
         when {
+          call.method == "cancel" -> {
+            finish()
+            result.success(null)
+          }
           call.method != "capture" -> result.notImplemented()
           pending != null -> result.error("busy", null, null)
           else -> {
@@ -139,13 +143,23 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
       analysis.clearAnalyzer()
       worker.execute {
         val jpeg = runCatching {
-          val output = ByteArrayOutputStream()
-          check(photo.compress(Bitmap.CompressFormat.JPEG, 92, output))
-          output.toByteArray()
+          val output = object : ByteArrayOutputStream() {
+            fun wipe() { buf.fill(0) }
+          }
+          try {
+            check(photo.compress(Bitmap.CompressFormat.JPEG, 92, output))
+            output.toByteArray()
+          } finally {
+            output.wipe()
+          }
         }.getOrNull()
         main.execute {
-          if (dialog === screen) {
-            if (jpeg == null) finish(error = "capture") else finish(jpeg)
+          try {
+            if (dialog === screen) {
+              if (jpeg == null) finish(error = "capture") else finish(jpeg)
+            }
+          } finally {
+            jpeg?.fill(0)
           }
         }
       }

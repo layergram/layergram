@@ -155,19 +155,30 @@ abstract final class ImageCarrier {
     }
     final frame = decoder.decodeFrame(0);
     if (frame == null) throw const FormatException();
-    // Dropping alpha directly can expose RGB content hidden by transparent
-    // pixels. Flatten before either the public crop or the private preview.
-    if (!carrier && frame.hasAlpha) {
-      final rgba = frame.convert(format: img.Format.uint8, numChannels: 4);
-      for (final p in rgba) {
-        final a = p.a.toInt();
-        if (a == 255) continue;
-        p.setRgba(255 - (255 - p.r) * a ~/ 255, 255 - (255 - p.g) * a ~/ 255,
-            255 - (255 - p.b) * a ~/ 255, 255);
-      }
-      return rgba.convert(numChannels: 3);
+    if (!frame.hasPalette &&
+        frame.format == img.Format.uint8 &&
+        frame.numChannels == 3) {
+      return frame;
     }
-    return frame.convert(format: img.Format.uint8, numChannels: 3);
+    img.Image? rgba;
+    try {
+      // Dropping alpha directly can expose RGB content hidden by transparent
+      // pixels. Flatten before either the public crop or the private preview.
+      if (!carrier && frame.hasAlpha) {
+        rgba = frame.convert(format: img.Format.uint8, numChannels: 4);
+        for (final p in rgba) {
+          final a = p.a.toInt();
+          if (a == 255) continue;
+          p.setRgba(255 - (255 - p.r) * a ~/ 255, 255 - (255 - p.g) * a ~/ 255,
+              255 - (255 - p.b) * a ~/ 255, 255);
+        }
+        return rgba.convert(numChannels: 3);
+      }
+      return frame.convert(format: img.Format.uint8, numChannels: 3);
+    } finally {
+      ImagePayload.wipeRaster(rgba);
+      ImagePayload.wipeRaster(frame);
+    }
   }
 }
 
@@ -177,10 +188,26 @@ abstract final class ImagePayload {
   static const maxBytes = ImageFormatV1.maxBytes;
   static String prepare(Uint8List file, {int budget = maxBytes}) {
     if (budget < 1 || budget > maxBytes) throw const FormatException();
-    return prepareRaster(ImageCarrier.decodeStill(file), budget: budget);
+    final image = ImageCarrier.decodeStill(file);
+    try {
+      final bytes = prepareRaster(image, budget: budget);
+      try {
+        return encodeReduced(bytes);
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+    } finally {
+      wipeRaster(image);
+    }
   }
 
-  static String prepareRaster(img.Image source, {required int budget}) {
+  static String encodeReduced(Uint8List bytes) => prefix + base64Encode(bytes);
+  static void wipeRaster(img.Image? image) {
+    final pixels = image?.data?.toUint8List();
+    pixels?.fillRange(0, pixels.length, 0);
+  }
+
+  static Uint8List prepareRaster(img.Image source, {required int budget}) {
     if (budget < 1 || budget > maxBytes) throw const FormatException();
     final longest = max(source.width, source.height);
     for (var side = min(longest, 640); side >= 1; side = side * 3 ~/ 4) {
@@ -190,10 +217,16 @@ abstract final class ImagePayload {
           interpolation: img.Interpolation.average);
       // Copy pixels only. Never transfer EXIF, ICC, comments or thumbnails.
       final clean = img.Image(width: resized.width, height: resized.height);
-      img.compositeImage(clean, resized);
-      for (final quality in [82, 62, 42]) {
-        final bytes = img.encodeJpg(clean, quality: quality);
-        if (bytes.length <= budget) return prefix + base64Encode(bytes);
+      try {
+        img.compositeImage(clean, resized);
+        for (final quality in [82, 62, 42]) {
+          final bytes = img.encodeJpg(clean, quality: quality);
+          if (bytes.length <= budget) return bytes;
+          bytes.fillRange(0, bytes.length, 0);
+        }
+      } finally {
+        wipeRaster(clean);
+        if (!identical(resized, source)) wipeRaster(resized);
       }
     }
     throw const FormatException('Photo too large');

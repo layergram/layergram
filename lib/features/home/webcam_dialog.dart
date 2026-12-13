@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'private_image_scope.dart';
 import 'package:image/image.dart' as img;
 
 /// Keep the raw frame out of the route result and avoid the file-based
@@ -48,8 +49,8 @@ Uint8List webcamJpeg(CameraImageData frame) {
 }
 
 Future<Uint8List?> showWebcamDialog(BuildContext context,
-        {CameraPlatform? camera}) =>
-    showDialog<Uint8List>(
+        {CameraPlatform? camera, PrivateImageScope? scope}) =>
+    (scope ?? PrivateImageScope()).show<Uint8List>(
         context: context,
         builder: (_) => _WebcamDialog(camera ?? CameraPlatform.instance));
 
@@ -187,7 +188,14 @@ class _WebcamDialogState extends State<_WebcamDialog>
       try {
         if (_closing || _id != id) return;
         final jpeg = await compute(webcamJpeg, frame);
-        if (!_closing && _id == id) _finish(jpeg);
+        if (!_closing &&
+            mounted &&
+            _id == id &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          _finish(jpeg);
+        } else {
+          jpeg.fillRange(0, jpeg.length, 0);
+        }
       } finally {
         for (final plane in frame.planes) {
           plane.bytes.fillRange(0, plane.bytes.length, 0);

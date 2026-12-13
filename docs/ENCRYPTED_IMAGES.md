@@ -155,6 +155,34 @@ graphical session with read/write access to the virtual camera.
 flutter test -d linux --dart-define=LG_TEST_WEBCAM=true integration_test/webcam_native_test.dart
 ```
 
+## Private image lifetime
+
+The chat shows a placeholder for both reduced and full images. Opening the
+image explicitly starts display and applies the read policy. The private
+viewer owns its codec and decoded image. It disposes them without registering
+the secret with the shared Flutter image cache. Selected input, camera data,
+unused variants and inspected pixels have bounded lifetimes. Before opening
+the share sheet the sender releases the inspected bytes.
+
+Lock, identity reload, profile, passphrase, key tag and selected folder
+changes revoke the image dialogs and pending camera result. Revocation wipes
+the registered buffers and rejects late results even after switching back.
+The image bridge acquires a repository lease for the current profile and
+key context. The shared folder selector is a UI boundary. Only a separate
+Premium integration test can verify the folder implementation.
+
+The pre-session reduced payload or full image descriptor is wrapped under
+the active message storage key with AES-GCM and record-specific associated
+data before entering repository snapshots. Older records are wrapped on
+load and persisted on the next aggregate write. The encrypted body remains
+in history under the message retention settings. Established sessions
+continue to use the canonical v3 records.
+
+These measures limit retention. Managed strings, worker and platform channel
+copies, native camera and graphics buffers, OS snapshots and third-party file
+pickers may outlive the app's handles. No guarantee of complete memory
+erasure or protection from a compromised endpoint is made.
+
 ## Security boundary
 
 * Normal mode before session readiness uses a dedicated hybrid image suite.

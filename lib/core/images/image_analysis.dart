@@ -12,7 +12,7 @@ typedef ImagePlan = ({
   ImageKind kind,
   Uint8List? full,
   Uint8List? corrected,
-  String reduced,
+  Uint8List reduced,
   int width,
   int height
 });
@@ -55,7 +55,7 @@ abstract final class ImageAnalysis {
 
   static void validateSecret(Uint8List bytes) {
     if (bytes.isEmpty || bytes.first != 137) throw const FormatException();
-    ImageCarrier.decodeStill(bytes);
+    ImagePayload.wipeRaster(ImageCarrier.decodeStill(bytes));
   }
 
   /// LGI2 has a fixed square raster. Keep the edges of pages and screenshots.
@@ -97,25 +97,39 @@ abstract final class ImageAnalysis {
         height: image.height,
         bytes: image.data!.toUint8List().buffer,
         order: img.ChannelOrder.rgb);
-    final bytes = img.encodePng(copy, level: 6);
-    return bytes.length <= ImageAttachment.maxBytes ? bytes : null;
+    try {
+      final bytes = img.encodePng(copy, level: 6);
+      if (bytes.length <= ImageAttachment.maxBytes) return bytes;
+      bytes.fillRange(0, bytes.length, 0);
+      return null;
+    } finally {
+      ImagePayload.wipeRaster(copy);
+    }
   }
 
   static ImagePlan plan(({Uint8List bytes, int targets, bool scan}) request) {
-    final src = img.bakeOrientation(ImageCarrier.decodeStill(request.bytes));
-    final kind = request.scan ? ImageKind.document : classify(src);
-    final budget = ImagePayload.maxBytes ~/ max(1, request.targets) -
-        max(0, request.targets - 1) * 180;
-    final reduced = ImagePayload.prepareRaster(src, budget: budget);
-    final corrected = request.scan ? _rectify(src) : null;
-    return (
-      kind: kind,
-      full: _clean(src),
-      corrected: corrected == null ? null : _clean(corrected),
-      reduced: reduced,
-      width: src.width,
-      height: src.height
-    );
+    final original = ImageCarrier.decodeStill(request.bytes);
+    img.Image? corrected;
+    final src = img.bakeOrientation(original);
+    try {
+      final kind = request.scan ? ImageKind.document : classify(src);
+      final budget = ImagePayload.maxBytes ~/ max(1, request.targets) -
+          max(0, request.targets - 1) * 180;
+      final reduced = ImagePayload.prepareRaster(src, budget: budget);
+      corrected = request.scan ? _rectify(src) : null;
+      return (
+        kind: kind,
+        full: _clean(src),
+        corrected: corrected == null ? null : _clean(corrected),
+        reduced: reduced,
+        width: src.width,
+        height: src.height
+      );
+    } finally {
+      ImagePayload.wipeRaster(original);
+      ImagePayload.wipeRaster(src);
+      ImagePayload.wipeRaster(corrected);
+    }
   }
 
   // Offer a separate rectified preview for light sheets on a darker desk.

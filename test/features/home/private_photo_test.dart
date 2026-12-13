@@ -33,6 +33,16 @@ void main() {
         PrivatePhoto.capture('Take photo'), throwsA(isA<PlatformException>()));
   });
 
+  test('revocation asks the native camera to close', () async {
+    final methods = <String>[];
+    messenger.setMockMethodCallHandler(camera, (call) async {
+      methods.add(call.method);
+      return null;
+    });
+    await PrivatePhoto.cancel();
+    expect(methods, ['cancel']);
+  });
+
   test('invalid native response cannot be shared', () async {
     messenger.setMockMethodCallHandler(camera, (_) async => Uint8List(128));
     await expectLater(

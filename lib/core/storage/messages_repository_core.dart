@@ -7,6 +7,8 @@ import 'package:cryptography/cryptography.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../crypto/models.dart';
+import '../crypto/fs_message_classification.dart';
+import '../images/image_format.dart';
 import '../crypto/sealed_map_cipher.dart';
 import 'local_database.dart';
 
@@ -123,7 +125,9 @@ class MessagesRepositoryCore {
           continue;
         }
 
-        visibleMessages.addAll(_messagesFromState(decrypted));
+        for (final m in _messagesFromState(decrypted)) {
+          visibleMessages.add(await _protectImage(m));
+        }
         visibleRecordKey ??= scopedKey;
       }
     }
@@ -294,12 +298,76 @@ class MessagesRepositoryCore {
     if (_messages.any((m) => _isDuplicateIncomingMessage(m, message))) {
       return;
     }
+    final protected = await _protectImage(message);
     _messages.removeWhere((m) => m.id == message.id);
-    _messages.add(message);
+    _messages.add(protected);
     _sortAndPrune();
     await _persistAll();
     _controller.add(List.unmodifiable(_messages));
   }
+
+  // Keep the first-message key or compact JPEG out of the long-lived
+  // repository, stream snapshots and chat search results. Also wrap legacy
+  // records before publishing them. The next aggregate write persists this.
+  static const _sealedImage = 'LG-local-image-1:';
+  static final _imageCipher = AesGcm.with256bits();
+  Uint8List _imageAad(MessageRecord m) => utf8.encode(jsonEncode([
+        _sealedImage,
+        m.id,
+        m.senderId,
+        m.recipientId,
+        m.direction,
+        m.keyTag,
+        m.imageDigest
+      ]));
+
+  Future<MessageRecord> _protectImage(MessageRecord m) async {
+    if (!m.isV3Encrypted ||
+        m.fsClassification != FsMessageClassification.preFs) {
+      return m;
+    }
+    final value = m.preFsImageManifest ?? m.text;
+    if (value == null || !ImageFormatV1.matches(value)) return m;
+    final plain = utf8.encode(value);
+    try {
+      final box = await _imageCipher.encrypt(plain,
+          secretKey: _storageKey!, aad: _imageAad(m));
+      return m.copyWith(
+          sealedImage: _sealedImage + base64Encode(box.concatenation()),
+          text: m.imageDigest == null
+              ? ImageFormatV1.compactLabel
+              : ImageManifest.label);
+    } finally {
+      plain.fillRange(0, plain.length, 0);
+    }
+  }
+
+  Future<String?> readProtectedImage(
+          MessageRecord record, MessagesRepositoryContextLease? lease) =>
+      _serialized(() async {
+        if (lease != null) _validateContextLease(lease);
+        final stored = record.preFsImageManifest;
+        if (stored == null ||
+            !stored.startsWith(_sealedImage) ||
+            !_messages.contains(record) ||
+            record.isDeleted ||
+            (record.deleteAfterRead && record.readAt != null) ||
+            (record.expireAfter != null && record.expireAfter! < _now)) {
+          return null;
+        }
+        final box = SecretBox.fromConcatenation(
+            base64Decode(stored.substring(_sealedImage.length)),
+            nonceLength: 12,
+            macLength: 16);
+        final clear = await _imageCipher.decrypt(box,
+            secretKey: _storageKey!, aad: _imageAad(record));
+        try {
+          if (lease != null) _validateContextLease(lease);
+          return ascii.decode(clear);
+        } finally {
+          clear.fillRange(0, clear.length, 0);
+        }
+      });
 
   Future<bool> attachImageBody(
           {required String id,

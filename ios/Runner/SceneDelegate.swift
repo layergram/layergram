@@ -338,6 +338,11 @@ class SceneDelegate: FlutterSceneDelegate {
     let photos = FlutterMethodChannel(
       name: "layergram/private_photo", binaryMessenger: controller.binaryMessenger)
     photos.setMethodCallHandler { [weak self, weak controller] call, result in
+      if call.method == "cancel" {
+        self?.photoCamera?.cancel()
+        result(nil)
+        return
+      }
       guard call.method == "capture" else { result(FlutterMethodNotImplemented); return }
       guard let self, let controller, self.photoCamera == nil,
             let host = self.protectedRootViewController,

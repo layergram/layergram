@@ -56,10 +56,11 @@ void main() {
     await temporaryDirectory.delete(recursive: true);
   });
 
+  late V3LocalIdentityFactory factory;
   setUp(() async {
     await box.clear();
     final native = Platform.environment['LG_IMAGE_TEST_MLKEM'];
-    final factory = V3LocalIdentityFactory(
+    factory = V3LocalIdentityFactory(
       seedService: SeedService(),
       mlKem768Backend: native == null
           ? _HandshakeMlKemBackend()
@@ -352,8 +353,25 @@ void main() {
         await receiver.storeImageBody(body,
             contactId: sender.localIdentityId, outgoing: false, recordId: null),
         isFalse);
+    final snapshot =
+        (await repository.getAllMessages()).singleWhere((m) => m.id == id);
+    expect(snapshot.toMap().toString().contains(encrypted.manifest), isFalse);
+    final guarded = V3ApplicationChatBridge(
+        runtime: runtime,
+        messagesRepository: repository,
+        repositoryContextLease: await repository.acquireContextLease(),
+        keyTag: 'bob-primary');
+    expect(await guarded.openImageBody(id), secret);
+    await repository.setActiveContext(
+        scopeToken: aliceScope, storageKey: SecretKey(_testBytes(32, 0x92)));
+    await expectLater(guarded.openImageBody(id), throwsStateError);
+    expect(await receiver.openImageBody(id), isNull);
+    await repository.setActiveContext(
+        scopeToken: bobScope, storageKey: SecretKey(_testBytes(32, 0x38)));
+    expect(await receiver.openImageBody(id), isNull);
     await repository.setActiveContext(
         scopeToken: bobScope, storageKey: SecretKey(_testBytes(32, 0x92)));
+    await expectLater(guarded.openImageBody(id), throwsStateError);
     expect(await receiver.openImageBody(id), secret);
     await runtime.markProjectedMessageRead(
         messagesRepository: repository,
@@ -452,6 +470,14 @@ void main() {
       final result = await receive(ImageCarrier.read(jpeg));
       expect(result.status, V3ChatInboundStatus.delivered);
       expect(result.payload?.text == payload, isTrue);
+      final receivedId = 'v3m:${result.payload!.stableMessageId}';
+      final record = (await bobMessages.getAllMessages())
+          .singleWhere((m) => m.id == receivedId);
+      expect(record.text, ImageFormatV1.compactLabel);
+      expect(record.toMap().toString().contains(payload), isFalse);
+      expect(await bobBridge.loadPlaintext(receivedId),
+          ImageFormatV1.compactLabel);
+      expect(await bobBridge.loadCompactImage(receivedId) == payload, isTrue);
       // Rewrapping the pending ciphertext does not bypass replay checks.
       expect((await receive(ImageCarrier.read(wrapped))).payload, isNull);
       expect((await receive(first.bundledText)).payload, isNull);
@@ -494,6 +520,9 @@ void main() {
             pinMaximumDevice: receiver.pinMaximumDevice);
         expect(received.payload?.text == photo, isTrue,
             reason: 'image turn $i: ${received.status}');
+        final id = 'v3m:${received.payload!.stableMessageId}';
+        expect(await receiver.loadPlaintext(id), ImageFormatV1.compactLabel);
+        expect(await receiver.loadCompactImage(id) == photo, isTrue);
       }
       expect(activeSenders, hasLength(2));
     } finally {
@@ -653,6 +682,21 @@ void main() {
     }
   }
 
+  for (final maximum in [false, true]) {
+    test('private image with passphrase identities maximum=$maximum', () async {
+      await alice.close();
+      await bob.close();
+      alice = await factory.restorePassphrase(
+          mnemonic: aliceMnemonic, passphrase: 'fixture-a');
+      bob = await factory.restorePassphrase(
+          mnemonic: bobMnemonic, passphrase: 'fixture-b');
+      if (maximum) {
+        await maximumImage(true);
+      } else {
+        await bootstrapImage(true);
+      }
+    });
+  }
   for (final full in [false, true]) {
     test('image bootstrap, tamper, restore and replay full=$full',
         () => bootstrapImage(full));

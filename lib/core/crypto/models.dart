@@ -302,6 +302,7 @@ class MessageRecord {
   }
 
   MessageRecord copyWith({
+    String? sealedImage,
     String? imageBody,
     String? id,
     String? senderId,
@@ -326,7 +327,7 @@ class MessageRecord {
     return MessageRecord(
       imageDigest: imageDigest,
       imageBody: imageBody ?? this.imageBody,
-      preFsImageManifest: preFsImageManifest,
+      preFsImageManifest: sealedImage ?? preFsImageManifest,
       id: id ?? this.id,
       senderId: senderId ?? this.senderId,
       recipientId: recipientId ?? this.recipientId,

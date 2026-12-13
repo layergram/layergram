@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' show max, min;
 
 import 'package:crypto/crypto.dart' show Digest, sha256;
-import 'package:flutter/foundation.dart' show compute, listEquals;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:file_selector/file_selector.dart'
     show openFile, getSaveLocation, XTypeGroup;
 import 'package:share_plus/share_plus.dart';
@@ -44,6 +44,7 @@ import 'cover_picker.dart';
 import 'home_controller.dart';
 import 'message_output_mode.dart';
 import 'private_photo.dart';
+import 'private_image_scope.dart';
 import 'webcam_dialog.dart';
 
 part 'chat_images.dart';
@@ -195,6 +196,24 @@ class ChatViewState extends ConsumerState<ChatView> {
   bool _sending = false;
   bool _exporting = false;
   bool _openingImage = false;
+  var _imageScope = PrivateImageScope();
+  void _invalidatePrivateContent() {
+    _imageScope.revoke();
+    _imageScope = PrivateImageScope();
+    _cachedThread = const [];
+    _searchGeneration++;
+    _decryptedCache.clear();
+    _decryptFutures.clear();
+  }
+
+  @override
+  void didUpdateWidget(ChatView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.contact.identityId != oldWidget.contact.identityId) {
+      _invalidatePrivateContent();
+    }
+  }
+
   void _setImageBusy(bool busy) => setState(() => _exporting = busy);
   OverlayEntry? _exportToastEntry;
   Timer? _exportToastTimer;
@@ -1074,15 +1093,7 @@ class ChatViewState extends ConsumerState<ChatView> {
       );
     });
 
-    // Listen for identity reload/reset events and clear decryption cache
-    // This ensures FS-encrypted messages cannot be decrypted after identity reset
-    // (FS ratchet keys are cleared on reset, so cached decryptions are invalid)
-    ref.listenManual<int>(identityReloadTokenProvider, (previous, next) {
-      if (previous != next) {
-        _decryptedCache.clear();
-        _decryptFutures.clear();
-      }
-    });
+    bindPrivateImageContext(ref, _invalidatePrivateContent);
   }
 
   void _onScroll() {
@@ -1137,10 +1148,12 @@ class ChatViewState extends ConsumerState<ChatView> {
 
   Future<String?> _getDecryptFuture(MessageRecord m) {
     return _decryptFutures.putIfAbsent(m.id, () async {
+      final scope = _imageScope;
       final result = await ref.read(homeControllerProvider).decryptForDisplay(
             message: m,
             contact: widget.contact,
           );
+      if (!scope.active) return null;
       if (result != null) {
         _decryptedCache[m.id] = result;
       }
@@ -1204,6 +1217,7 @@ class ChatViewState extends ConsumerState<ChatView> {
           message: m,
           contact: widget.contact,
         );
+        if (!mounted || generation != _searchGeneration) return;
         if (text != null) {
           _decryptedCache[m.id] = text;
         }
@@ -1312,7 +1326,7 @@ class ChatViewState extends ConsumerState<ChatView> {
         : const RelativeRect.fromLTRB(100, 100, 100, 100);
 
     final photo = message.imageDigest != null ||
-        ImagePayload.preview(displayText) != null;
+        displayText == ImageFormatV1.compactLabel;
     final hasCover = message.rawSource != null && message.rawSource!.isNotEmpty;
 
     showMenu(
@@ -1720,6 +1734,7 @@ class ChatViewState extends ConsumerState<ChatView> {
 
   @override
   void dispose() {
+    _imageScope.revoke();
     _exportToastTimer?.cancel();
     _exportToastEntry?.remove();
     for (final timer in _revealTimers.values) {
@@ -2561,13 +2576,19 @@ class ChatViewState extends ConsumerState<ChatView> {
           if (showMessageList)
             Expanded(
               child: StreamBuilder<List<MessageRecord>>(
+                key: ObjectKey(_imageScope),
                 stream: ref.read(messagesRepositoryProvider).watchThread(
                     widget.contact.identityId,
                     limit: _isSearching ? 999999 : _messageLimit),
                 builder: (context, snapshot) {
                   final all = snapshot.data ?? const <MessageRecord>[];
                   final effectiveTag = ref.watch(effectiveKeyTagProvider);
+                  final locked = ref.watch(appNeedsUnlockProvider);
                   final thread = all.where((m) {
+                    if (locked ||
+                        (m.isV3Encrypted && m.keyTag != effectiveTag)) {
+                      return false;
+                    }
                     if (effectiveTag == null) return true;
                     return m.keyTag == effectiveTag;
                   }).toList()
@@ -2735,7 +2756,8 @@ class ChatViewState extends ConsumerState<ChatView> {
                               ? t(context, 'security.fs.cls.negotiation')
                               : strippedDisplayText;
 
-                          final photo = ImagePayload.preview(displayText);
+                          final compact = m.isV3Encrypted &&
+                              displayText == ImageFormatV1.compactLabel;
                           final isSearchMatch =
                               _isSearching && _searchMatchIds.contains(m.id);
                           final isCurrentMatch = isSearchMatch &&
@@ -2815,26 +2837,25 @@ class ChatViewState extends ConsumerState<ChatView> {
                                           ? CrossAxisAlignment.start
                                           : CrossAxisAlignment.end,
                                       children: [
-                                        if (!expired && m.imageDigest != null)
+                                        if (!expired &&
+                                            (m.imageDigest != null || compact))
                                           TextButton.icon(
                                               icon: const Icon(
                                                   Icons.image_outlined),
-                                              onPressed: m.imageBody == null ||
+                                              onPressed: (!compact &&
+                                                          m.imageBody ==
+                                                              null) ||
                                                       (m.deleteAfterRead &&
                                                           m.readAt != null)
                                                   ? null
                                                   : () => _openAttachment(m),
-                                              label: Text(m.imageBody == null
+                                              label: Text(!compact &&
+                                                      m.imageBody == null
                                                   ? _photoLabel(
                                                       'Riapri il PNG originale',
                                                       'Reopen original PNG')
                                                   : _photoLabel('Apri immagine',
                                                       'Open image')))
-                                        else if (photo != null)
-                                          InkWell(
-                                              onTap: () => _inspectImage(photo),
-                                              child:
-                                                  _PhotoPreview(bytes: photo))
                                         else
                                           _shouldLinkify(displayText)
                                               ? Linkify(
