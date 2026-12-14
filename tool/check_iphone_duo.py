@@ -3,10 +3,13 @@ import plistlib
 import sys
 from pathlib import Path
 
-if len(sys.argv) != 2:
-    raise SystemExit("Usage: python3 tool/check_iphone_duo.py path/to/Runner.app")
+build = Path(__file__).resolve().parents[1] / "build" / "ios"
+app_paths = {str(Path("build/ios") / target / "Runner.app"): build / target / "Runner.app"
+             for target in ("iphoneos", "iphonesimulator")}
+if len(sys.argv) != 2 or sys.argv[1] not in app_paths:
+    raise SystemExit("Pass build/ios/iphonesimulator/Runner.app or build/ios/iphoneos/Runner.app")
 
-with (Path(sys.argv[1]) / "Info.plist").open("rb") as stream:
+with (app_paths[sys.argv[1]] / "Info.plist").open("rb") as stream:
     app = plistlib.load(stream)
 
 sdk = app.get("DTSDKName", "")
