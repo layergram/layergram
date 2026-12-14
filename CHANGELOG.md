@@ -6,6 +6,8 @@ The format is inspired by Keep a Changelog and reflects the public GitHub Releas
 
 ## [Unreleased]
 
+## [2.1.0+35] - 2026-12-14
+
 ### Added
 - Encrypted v3 photos and page scans, grid and photographic carriers,
   reduced and normalized full-resolution delivery, and public cover review.

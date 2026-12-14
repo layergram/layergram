@@ -704,7 +704,7 @@ raw camera frame, or an identifiable photo in the evidence.
    the fixture's non-exported provider in an explicit SEND intent, e.g.
 
    ```sh
-   adb -s "$ANDROID_SERIAL" shell am start -W \
+   adb -s "$ANDROID_SERIAL" shell am start -W -f 0x20000000 \
      -n app.layergram.keyboardprobe/.ImageTransportActivity \
      -a android.intent.action.SEND -t image/png \
      --eu android.intent.extra.STREAM content://app.layergram.keyboardprobe.fixture/ios-back.png
