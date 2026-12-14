@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:layergram/core/crypto/identity_manager.dart';
+import 'package:layergram/core/crypto/models.dart';
+import 'package:layergram/features/contact_verification/contact_verification_view.dart';
 import 'package:layergram/core/crypto/seed_service.dart';
 import 'package:layergram/core/providers.dart';
 import 'package:layergram/core/storage/local_identity_vault.dart';
@@ -189,6 +191,70 @@ void main() {
     expect(find.text('Create identity'), findsNothing);
   });
 
+  testWidgets(
+      'verification keeps the same ordered codes on both displays and rejects mismatch',
+      (tester) async {
+    final storage = _InMemorySecureStorageService();
+    final vault = LocalIdentityVault(secureStorage: storage);
+    final manager = IdentityManager(
+      seedService: SeedService(),
+      localIdentityVault: vault,
+    );
+    await manager.restoreIdentityFromMnemonic(
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+      displayName: 'Alice',
+    );
+
+    const contact = RemoteIdentity(
+        identityId: 'bob',
+        publicKeyBase64: 'YWJjZA==',
+        fingerprint: 'TEST',
+        displayName: 'Bob');
+    bool? result;
+    await tester.binding.setSurfaceSize(const Size(466, 678));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [secureStorageProvider.overrideWithValue(storage)],
+        child: MaterialApp(
+            home: Scaffold(
+                body: Consumer(
+                    builder: (context, ref, _) => TextButton(
+                        onPressed: () async {
+                          result = await showContactVerificationCeremony(
+                              context, ref, contact);
+                        },
+                        child: const Text('Compare')))))));
+    await tester.tap(find.text('Compare'));
+    await tester.pumpAndSettle();
+    final codes = find.byType(SelectableText);
+    expect(codes, findsNWidgets(2));
+    final digits = tester.widget<SelectableText>(codes.first).data;
+    expect(digits, matches(RegExp(r'^\d{3} \d{3}$')));
+    final emoji = tester.widget<SelectableText>(codes.last).data;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final size in const [
+      Size(951, 669),
+      Size(678, 466),
+      Size(320, 568),
+      Size(568, 320)
+    ]) {
+      tester.platformDispatcher.textScaleFactorTestValue =
+          size.width < 560 ? 1.6 : 1;
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SelectableText>(codes.first).data, digits);
+      expect(tester.widget<SelectableText>(codes.last).data, emoji);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.ensureVisible(find.text('They do not match'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('They do not match'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Understood'));
+    await tester.pumpAndSettle();
+    expect(result, isFalse);
+  });
+
   testWidgets('identity QR exposes a save/share image action', (tester) async {
     const brightnessChannel = MethodChannel('layergram/screen_brightness');
     final brightnessStates = <bool>[];
@@ -273,6 +339,18 @@ void main() {
       isTrue,
     );
     expect(brightnessStates, [true]);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final size in const [Size(568, 320), Size(669, 951), Size(951, 669)]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpAndSettle();
+      final qr = tester.getRect(find.byType(IdentityQrCode).last);
+      expect(qr.width, qr.height);
+      expect(qr.top, greaterThanOrEqualTo(0));
+      expect(qr.bottom, lessThanOrEqualTo(size.height));
+      expect(
+          find.text('Share or save QR PNG').last.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
 
     await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();

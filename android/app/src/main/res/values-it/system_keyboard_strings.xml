@@ -62,4 +62,7 @@
     <string name="sk_fs_recovery">Forward secrecy da verificare</string>
     <string name="sk_fs_unknown">Stato forward secrecy non disponibile</string>
     <string name="sk_biometric_title">Sblocca la tastiera Layergram</string>
+    <string name="sk_take_photo">Scatta foto da cifrare</string>
+    <string name="sk_choose_photo">Scegli foto da cifrare</string>
+    <string name="sk_finish_text">Completa prima il testo</string>
 </resources>

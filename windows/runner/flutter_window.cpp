@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -24,6 +26,34 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
+  // Match Layergram's default until the persisted preference is loaded.
+  const HWND window = GetHandle();
+  constexpr DWORD exclude_from_capture = 0x00000011;  // WDA_EXCLUDEFROMCAPTURE
+  SetWindowDisplayAffinity(window, exclude_from_capture);
+  flutter::MethodChannel<flutter::EncodableValue> protection(
+      flutter_controller_->engine()->messenger(), "layergram/screen_protection",
+      &flutter::StandardMethodCodec::GetInstance());
+  protection.SetMethodCallHandler(
+      [window](const auto& call, auto result) {
+        if (call.method_name() == "isSupported") {
+          DWORD current = 0;
+          result->Success(flutter::EncodableValue(
+              GetWindowDisplayAffinity(window, &current) != FALSE));
+        } else if (call.method_name() == "setEnabled") {
+          const auto* enabled = call.arguments()
+              ? std::get_if<bool>(call.arguments()) : nullptr;
+          if (!enabled) {
+            result->Error("invalid_arguments", "Expected a Boolean");
+          } else if (!SetWindowDisplayAffinity(
+                         window, *enabled ? exclude_from_capture : WDA_NONE)) {
+            result->Error("unavailable", "Capture protection unavailable");
+          } else {
+            result->Success();
+          }
+        } else {
+          result->NotImplemented();
+        }
+      });
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 

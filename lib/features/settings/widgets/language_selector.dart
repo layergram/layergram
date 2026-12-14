@@ -23,14 +23,17 @@ class LanguageSelector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = AppStrings.t;
-    final currentLocale = Localizations.maybeLocaleOf(context) ?? const Locale('en');
-    
+    final currentLocale =
+        Localizations.maybeLocaleOf(context) ?? const Locale('en');
+
     String languageLabel() {
       final code = currentLocale.languageCode;
       if (code == 'en') return 'English';
       if (code == 'it') return 'Italiano';
       if (code == 'es') return 'Español';
-      if (code == 'pt' && currentLocale.countryCode == 'PT') return 'Português (PT)';
+      if (code == 'pt' && currentLocale.countryCode == 'PT') {
+        return 'Português (PT)';
+      }
       if (code == 'pt') return 'Português (Brasil)';
       if (code == 'ru') return 'Русский';
       if (code == 'id') return 'Bahasa Indonesia';
@@ -79,16 +82,23 @@ class LanguageSelector extends ConsumerWidget {
       onTap: () async {
         // Return a bool flag for 'useSystem' to distinguish from dialog dismissal
         final selected = await showModalBottomSheet<(bool, Locale?)?>(
+          isScrollControlled: true,
+          useSafeArea: true,
+          showDragHandle: true,
           context: context,
           builder: (context) => SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
+                  padding: const EdgeInsets.symmetric(
+                      vertical: 16.0, horizontal: 24.0),
                   child: Text(
                     t(context, 'chooseLanguage'),
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleLarge
+                        ?.copyWith(fontWeight: FontWeight.bold),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -111,10 +121,19 @@ class LanguageSelector extends ConsumerWidget {
                             (name: 'English', locale: const Locale('en')),
                             (name: 'Italiano', locale: const Locale('it')),
                             (name: 'Español', locale: const Locale('es')),
-                            (name: 'Português (Brasil)', locale: const Locale('pt')),
-                            (name: 'Português (PT)', locale: const Locale('pt', 'PT')),
+                            (
+                              name: 'Português (Brasil)',
+                              locale: const Locale('pt')
+                            ),
+                            (
+                              name: 'Português (PT)',
+                              locale: const Locale('pt', 'PT')
+                            ),
                             (name: 'Русский', locale: const Locale('ru')),
-                            (name: 'Bahasa Indonesia', locale: const Locale('id')),
+                            (
+                              name: 'Bahasa Indonesia',
+                              locale: const Locale('id')
+                            ),
                             (name: 'العربية', locale: const Locale('ar')),
                             (name: 'Français', locale: const Locale('fr')),
                             (name: 'Deutsch', locale: const Locale('de')),
@@ -151,14 +170,21 @@ class LanguageSelector extends ConsumerWidget {
                             (name: 'አማርኛ', locale: const Locale('am')),
                             (name: 'Yorùbá', locale: const Locale('yo')),
                           ];
-                          langs.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+                          langs.sort((a, b) => a.name
+                              .toLowerCase()
+                              .compareTo(b.name.toLowerCase()));
                           return langs.map((lang) {
-                            final isSelected = currentLocale.languageCode == lang.locale.languageCode &&
-                                currentLocale.countryCode == lang.locale.countryCode;
+                            final isSelected = currentLocale.languageCode ==
+                                    lang.locale.languageCode &&
+                                currentLocale.countryCode ==
+                                    lang.locale.countryCode;
                             return ListTile(
                               title: Text(lang.name),
-                              leading: isSelected ? const Icon(Icons.check, color: Colors.green) : const SizedBox(width: 24),
-                              onTap: () => Navigator.of(context).pop((false, lang.locale)),
+                              leading: isSelected
+                                  ? const Icon(Icons.check, color: Colors.green)
+                                  : const SizedBox(width: 24),
+                              onTap: () => Navigator.of(context)
+                                  .pop((false, lang.locale)),
                             );
                           });
                         })(),

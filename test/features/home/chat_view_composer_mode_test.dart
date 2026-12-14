@@ -1,6 +1,9 @@
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:layergram/l10n/app_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +18,7 @@ import 'package:layergram/core/storage/messages_repository.dart';
 import 'package:layergram/features/home/chat_view.dart';
 import 'package:layergram/features/home/home_controller.dart';
 import 'package:layergram/features/home/message_output_mode.dart';
+import 'package:layergram/features/system_keyboard/keyboard_photo_request.dart';
 import 'package:layergram/core/utils/clipboard_service.dart';
 import 'package:layergram/utils/sharing.dart';
 import 'package:share_plus/share_plus.dart';
@@ -26,6 +30,7 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     tmpDir = await Directory.systemTemp.createTemp('layergram_chat_view_test_');
     Hive.init(tmpDir.path);
+    await Hive.openBox<bool>(LocalDatabase.hintsBoxName, bytes: Uint8List(0));
     await Hive.openBox<Map>(LocalDatabase.chatMetaBoxName);
     await Hive.openBox<Map>(LocalDatabase.messagesBoxName);
   });
@@ -39,6 +44,90 @@ void main() {
     await Hive.box<Map>(LocalDatabase.chatMetaBoxName).clear();
     await Hive.box<Map>(LocalDatabase.messagesBoxName).clear();
   });
+
+  testWidgets('photo tip is shown once per installation and first tap opens menu',
+      (tester) async {
+    const text = 'Da qui puoi inviare e ricevere immagini e scansioni di documenti con crittografia end-to-end.';
+    await _pumpChat(tester, chatMetaRepository: _TestChatMetaRepository());
+    expect(find.text(text), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    Future<void> openChat() async {
+      await _pumpChat(
+        tester,
+        size: const Size(320, 640),
+        locale: const Locale('it'),
+        contact: _contact.copyWith(
+          protocolVersion: 3,
+          publicIdentityBase64: 'public-v3-identity',
+        ),
+        chatMetaRepository: _TestChatMetaRepository(),
+        extraOverrides: [
+          protocolV3MessagingEnabledProvider.overrideWithValue(true),
+        ],
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await openChat();
+    expect(find.text(text), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.image_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Invia immagine cifrata'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await openChat();
+    expect(find.text(text), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final (language, send, open) in const [
+    ('en', 'Send encrypted image', 'Open encrypted image'),
+    ('it', 'Invia immagine cifrata', 'Apri immagine cifrata'),
+    ('es', 'Enviar imagen cifrada', 'Abrir imagen cifrada'),
+    ('ru', 'Отправить зашифрованное изображение', 'Открыть зашифрованное изображение'),
+  ]) {
+    testWidgets('Encrypted image menu in $language on a narrow phone',
+        (tester) async {
+      await _pumpChat(
+        tester,
+        size: const Size(320, 640),
+        locale: Locale(language),
+        contact: _contact.copyWith(
+          protocolVersion: 3,
+          publicIdentityBase64: 'public-v3-identity',
+        ),
+        chatMetaRepository: _TestChatMetaRepository(),
+        extraOverrides: [
+          protocolV3MessagingEnabledProvider.overrideWithValue(true),
+        ],
+      );
+      await tester.tap(find.byIcon(Icons.image_outlined));
+      await tester.pumpAndSettle();
+      expect(find.text(send), findsOneWidget);
+      expect(find.text(open), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final width in [320.0, 360.0, 390.0, 412.0]) {
+    testWidgets('composer controls share one row at $width', (tester) async {
+      await _pumpChat(
+        tester,
+        size: Size(width, 740),
+        locale: const Locale('it'),
+        chatMetaRepository: _TestChatMetaRepository(),
+      );
+      final modes = find.byType(ToggleButtons).first;
+      final expiry = find.byIcon(Icons.hourglass_bottom_outlined);
+      final readOnce = find.byType(Switch);
+      final center = tester.getCenter(modes).dy;
+      expect(tester.getCenter(expiry).dy, closeTo(center, 1));
+      expect(tester.getCenter(readOnce).dy, closeTo(center, 1));
+      expect(tester.getRect(modes).right, lessThan(tester.getRect(expiry).left));
+      await tester.tap(readOnce);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(readOnce).value, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('new chats default to text mode', (tester) async {
     await _pumpChat(
@@ -267,6 +356,91 @@ void main() {
     expect(find.byKey(_secretClearButtonKey), findsOneWidget);
   });
 
+  for (final source in KeyboardPhotoSource.values) {
+    testWidgets(
+        'keyboard ${source.name} requires confirmation before photo access',
+        (tester) async {
+      final peer =
+          _contact.copyWith(protocolVersion: 3, publicIdentityBase64: 'v3');
+      await _pumpChat(tester,
+          size: const Size(951, 669),
+          contact: peer,
+          keyboardPhoto: source,
+          chatMetaRepository: _TestChatMetaRepository(),
+          extraOverrides: [
+            protocolV3MessagingEnabledProvider.overrideWithValue(true)
+          ]);
+      await tester.pumpAndSettle();
+      expect(find.text(peer.fingerprint), findsOneWidget);
+      expect(
+          find.text(source == KeyboardPhotoSource.camera
+              ? 'Take photo'
+              : 'Choose a photo'),
+          findsOneWidget);
+      tester.view.physicalSize = const Size(568, 320);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Cancel'));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Encrypted image'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('cover and secret keep distinct drafts across Duo displays',
+      (tester) async {
+    await _pumpChat(tester,
+        size: const Size(466, 678),
+        initialOutputMode: MessageOutputMode.cover,
+        chatMetaRepository: _TestChatMetaRepository());
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.first, 'A visible cover');
+    await tester.enterText(fields.last, 'Separate draft');
+    for (final size in const [
+      Size(678, 466),
+      Size(951, 669),
+      Size(669, 951),
+      Size(320, 568)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(fields.first).controller!.text,
+          'A visible cover');
+      expect(tester.widget<TextField>(fields.last).controller!.text,
+          'Separate draft');
+      expect(
+          tester.getTopLeft(fields.first).dy ==
+              tester.getTopLeft(fields.last).dy,
+          size.width > 500);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('history and editor stay mounted with the landscape keyboard',
+      (tester) async {
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.view.resetPadding);
+    tester.view.padding = const FakeViewPadding(left: 44, right: 44);
+    await _pumpChat(
+      tester,
+      size: const Size(568, 320),
+      initialOutputMode: MessageOutputMode.cover,
+      chatMetaRepository: _TestChatMetaRepository(),
+    );
+    final editor = find.byType(TextField).last;
+    await tester.enterText(editor, 'Keep this draft');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 168);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('noMessagesYet'), findsOneWidget);
+    expect(tester.widget<TextField>(editor).focusNode!.hasFocus, isTrue);
+    expect(find.text('Keep this draft'), findsOneWidget);
+    expect(tester.getRect(editor).right, lessThanOrEqualTo(568 - 44));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.text('noMessagesYet')).height, greaterThan(0));
+  });
+
   testWidgets('clear buttons fit desktop cover mode', (tester) async {
     await _pumpChat(
       tester,
@@ -298,11 +472,13 @@ List<bool> _composerModeSelection(WidgetTester tester) {
 
 Future<void> _pumpChat(
   WidgetTester tester, {
+  Locale locale = const Locale('en'),
   Size size = const Size(390, 844),
   MessageOutputMode? initialOutputMode,
   String? initialSecret,
   String? initialCover,
   RemoteIdentity contact = _contact,
+  KeyboardPhotoSource? keyboardPhoto,
   required _TestChatMetaRepository chatMetaRepository,
   MessagesRepository? messagesRepository,
   List<Override> extraOverrides = const [],
@@ -322,9 +498,15 @@ Future<void> _pumpChat(
         ...extraOverrides,
       ],
       child: MaterialApp(
+        builder: (context, child) =>
+            TooltipVisibility(visible: false, child: child!),
+        locale: locale,
+        supportedLocales: AppStrings.supportedLocales,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: ChatView(
           contact: contact,
-          embedded: true,
+          embedded: keyboardPhoto == null,
+          keyboardPhoto: keyboardPhoto,
           initialOutputMode: initialOutputMode,
           initialCover: initialCover,
           initialSecret: initialSecret,

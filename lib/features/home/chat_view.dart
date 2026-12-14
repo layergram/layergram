@@ -1,6 +1,11 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
+import 'package:crypto/crypto.dart' show Digest, sha256;
+import 'package:flutter/foundation.dart' show compute;
+import 'package:file_selector/file_selector.dart'
+    show openFile, getSaveLocation, XTypeGroup;
+import 'package:share_plus/share_plus.dart';
 import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_linkify/flutter_linkify.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../ui/adaptive_dialog.dart';
 import '../../core/crypto/fs_message_classification.dart';
 import '../../core/crypto/fs_security_mode.dart';
 import '../../core/crypto/fs_session_manager.dart';
@@ -15,8 +21,16 @@ import '../../core/crypto/models.dart';
 import '../../core/crypto/stego_encoder.dart';
 import '../../core/crypto/v3/application_chat_bridge_v3.dart';
 import '../../core/crypto/v3/lmf_v3.dart';
+import '../../core/images/image_carrier.dart';
+import '../../core/images/image_analysis.dart';
+import '../../core/images/image_attachment.dart';
+import '../../core/images/image_format.dart';
+import '../../core/images/full_image.dart';
+import '../../core/crypto/v3/application_payload_v3.dart';
+import '../../core/crypto/v3/local_identity_v3.dart' show V3HandshakeMode;
 import '../../core/providers.dart';
 import '../../l10n/app_strings.dart';
+import '../../ui/adaptive_layout.dart';
 import '../../ui/fs_info_sheet.dart';
 import '../../ui/fs_maximum_setup_dialog.dart';
 import '../../ui/fs_message_classification_icon.dart';
@@ -28,8 +42,17 @@ import '../../utils/sharing.dart';
 import '../contact_verification/contact_verification_view.dart';
 import '../identities/identities_controller.dart';
 import '../shell/app_shell_navigation.dart';
+import '../system_keyboard/keyboard_photo_request.dart';
+import 'cover_picker.dart';
 import 'home_controller.dart';
 import 'message_output_mode.dart';
+import 'private_photo.dart';
+import 'photo_label.dart';
+import 'photo_hint.dart';
+import 'private_image_scope.dart';
+import 'webcam_dialog.dart';
+
+part 'chat_images.dart';
 
 class ChatView extends ConsumerStatefulWidget {
   const ChatView({
@@ -37,6 +60,7 @@ class ChatView extends ConsumerStatefulWidget {
     required this.contact,
     this.initialCover,
     this.initialSecret,
+    this.keyboardPhoto,
     this.initialExpiry,
     this.initialDeleteAfterRead,
     this.initialExcludeFromBackups,
@@ -51,6 +75,7 @@ class ChatView extends ConsumerStatefulWidget {
   final RemoteIdentity contact;
   final String? initialCover;
   final String? initialSecret;
+  final KeyboardPhotoSource? keyboardPhoto;
   final int? initialExpiry;
   final bool? initialDeleteAfterRead;
   final bool? initialExcludeFromBackups;
@@ -92,7 +117,6 @@ class ChatViewState extends ConsumerState<ChatView> {
   int? _selectedExpiryMinutes;
   final _revealedIds = <String>{};
   final Map<String, Timer> _revealTimers = {};
-  final _composerKey = GlobalKey();
 
   bool _isSearching = false;
   int _searchIndex = 0;
@@ -161,7 +185,6 @@ class ChatViewState extends ConsumerState<ChatView> {
   final _scrollController = ScrollController();
   int _lastMessageCount = 0;
   int _lastNewestTimestamp = 0;
-  double _composerHeight = 240.0;
   bool _deleteAfterRead = false;
   bool _excludeFromBackups = false;
   MessageOutputMode _outputMode = MessageOutputMode.defaultMode;
@@ -177,6 +200,26 @@ class ChatViewState extends ConsumerState<ChatView> {
   bool _dirtySinceEncode = true;
   bool _sending = false;
   bool _exporting = false;
+  bool _openingImage = false;
+  var _imageScope = PrivateImageScope();
+  void _invalidatePrivateContent() {
+    _imageScope.revoke();
+    _imageScope = PrivateImageScope();
+    _cachedThread = const [];
+    _searchGeneration++;
+    _decryptedCache.clear();
+    _decryptFutures.clear();
+  }
+
+  @override
+  void didUpdateWidget(ChatView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.contact.identityId != oldWidget.contact.identityId) {
+      _invalidatePrivateContent();
+    }
+  }
+
+  void _setImageBusy(bool busy) => setState(() => _exporting = busy);
   OverlayEntry? _exportToastEntry;
   Timer? _exportToastTimer;
   int? _exactCoverMissingCount;
@@ -1015,7 +1058,7 @@ class ChatViewState extends ConsumerState<ChatView> {
     if (widget.initialOutputMode != null) {
       _outputMode = widget.initialOutputMode!;
     }
-    _loadPersistedChatSettings();
+    final settingsReady = _loadPersistedChatSettings();
     // Handle initial search from global search or handoff
     if (widget.initialIsSearching == true) {
       _isSearching = true;
@@ -1032,6 +1075,10 @@ class ChatViewState extends ConsumerState<ChatView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
+      }
+      final photo = widget.keyboardPhoto;
+      if (photo != null && _usesProtocolV3) {
+        unawaited(_confirmKeyboardPhoto(photo, settingsReady));
       }
       _takePendingProtocolV3Response();
       unawaited(_restorePendingProtocolV3Output());
@@ -1055,15 +1102,7 @@ class ChatViewState extends ConsumerState<ChatView> {
       );
     });
 
-    // Listen for identity reload/reset events and clear decryption cache
-    // This ensures FS-encrypted messages cannot be decrypted after identity reset
-    // (FS ratchet keys are cleared on reset, so cached decryptions are invalid)
-    ref.listenManual<int>(identityReloadTokenProvider, (previous, next) {
-      if (previous != next) {
-        _decryptedCache.clear();
-        _decryptFutures.clear();
-      }
-    });
+    bindPrivateImageContext(ref, _invalidatePrivateContent);
   }
 
   void _onScroll() {
@@ -1118,10 +1157,12 @@ class ChatViewState extends ConsumerState<ChatView> {
 
   Future<String?> _getDecryptFuture(MessageRecord m) {
     return _decryptFutures.putIfAbsent(m.id, () async {
+      final scope = _imageScope;
       final result = await ref.read(homeControllerProvider).decryptForDisplay(
             message: m,
             contact: widget.contact,
           );
+      if (!scope.active) return null;
       if (result != null) {
         _decryptedCache[m.id] = result;
       }
@@ -1185,6 +1226,7 @@ class ChatViewState extends ConsumerState<ChatView> {
           message: m,
           contact: widget.contact,
         );
+        if (!mounted || generation != _searchGeneration) return;
         if (text != null) {
           _decryptedCache[m.id] = text;
         }
@@ -1292,6 +1334,8 @@ class ChatViewState extends ConsumerState<ChatView> {
           )
         : const RelativeRect.fromLTRB(100, 100, 100, 100);
 
+    final photo = message.imageDigest != null ||
+        displayText == ImageFormatV1.compactLabel;
     final hasCover = message.rawSource != null && message.rawSource!.isNotEmpty;
 
     showMenu(
@@ -1309,26 +1353,28 @@ class ChatViewState extends ConsumerState<ChatView> {
               ],
             ),
           ),
-        PopupMenuItem(
-          value: 'copy',
-          child: Row(
-            children: [
-              const Icon(Icons.copy_outlined, size: 20),
-              const SizedBox(width: 12),
-              Text(t(context, 'copy')),
-            ],
+        if (!photo)
+          PopupMenuItem(
+            value: 'copy',
+            child: Row(
+              children: [
+                const Icon(Icons.copy_outlined, size: 20),
+                const SizedBox(width: 12),
+                Text(t(context, 'copy')),
+              ],
+            ),
           ),
-        ),
-        PopupMenuItem(
-          value: 'share',
-          child: Row(
-            children: [
-              const Icon(Icons.ios_share_outlined, size: 20),
-              const SizedBox(width: 12),
-              Text(t(context, 'share')),
-            ],
+        if (!photo || message.direction == 'outgoing')
+          PopupMenuItem(
+            value: 'share',
+            child: Row(
+              children: [
+                const Icon(Icons.ios_share_outlined, size: 20),
+                const SizedBox(width: 12),
+                Text(t(context, 'share')),
+              ],
+            ),
           ),
-        ),
         PopupMenuItem(
           value: 'delete',
           child: Row(
@@ -1367,7 +1413,12 @@ class ChatViewState extends ConsumerState<ChatView> {
           break;
         case 'share':
           if (!mounted) return;
-          await shareTextExternally(context, displayText);
+          if (photo) {
+            await _imageAction(_ImageAction.retry,
+                recordId: message.id, fullRetry: message.imageDigest != null);
+          } else {
+            await shareTextExternally(context, displayText);
+          }
           break;
         case 'delete':
           if (!menuContext.mounted) return;
@@ -1692,6 +1743,7 @@ class ChatViewState extends ConsumerState<ChatView> {
 
   @override
   void dispose() {
+    _imageScope.revoke();
     _exportToastTimer?.cancel();
     _exportToastEntry?.remove();
     for (final timer in _revealTimers.values) {
@@ -1995,6 +2047,73 @@ class ChatViewState extends ConsumerState<ChatView> {
     );
   }
 
+  Widget _messageFields(BuildContext context, int? limit,
+      {required bool compact}) {
+    final t = AppStrings.t;
+    final error = Theme.of(context).colorScheme.error;
+    Widget field(bool cover) {
+      final controller = cover ? _coverCtrl : _secretCtrl;
+      final focus = cover ? _coverFocusNode : _secretFocusNode;
+      return FocusTraversalOrder(
+        key: ValueKey(cover),
+        order: NumericFocusOrder(cover ? 1 : 2),
+        child: TextField(
+          controller: controller,
+          focusNode: focus,
+          onTapOutside: _dismissMessageInputFocus,
+          inputFormatters: _coverLimitInputFormatters(isCoverField: cover),
+          maxLines: compact ? 1 : 2,
+          style: compact ? const TextStyle(fontSize: 14) : null,
+          decoration: InputDecoration(
+            isDense: compact ? true : null,
+            contentPadding: compact
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 10)
+                : null,
+            labelText: t(context, cover ? 'coverText' : 'secretText'),
+            suffixIcon: _buildTextFieldClearButton(
+              controller: controller,
+              focusNode: focus,
+              key: cover ? _coverClearButtonKey : _secretClearButtonKey,
+              compact: compact,
+            ),
+            suffixIconConstraints: _clearButtonConstraints(compact: compact),
+            helperMaxLines: 2,
+            helperText: cover && _coverTooShort
+                ? t(context, 'coverTooShort')
+                    .replaceAll('{n}', '$_coverMissingCount')
+                : null,
+            helperStyle: TextStyle(color: error, fontSize: compact ? 11 : null),
+            counterText: cover ? null : _coverLimitCounterText(limit),
+            counterStyle: TextStyle(
+                color: _coverLengthLimitExceeded ? error : null,
+                fontSize: compact ? 11 : null),
+          ),
+        ),
+      );
+    }
+
+    return LayoutBuilder(builder: (context, constraints) {
+      final paired = _isCoverMode &&
+          constraints.maxWidth >=
+              (compact ? 400 : 460) *
+                  MediaQuery.textScalerOf(context).scale(14) /
+                  14;
+      final width =
+          paired ? (constraints.maxWidth - 8) / 2 : constraints.maxWidth;
+      return Wrap(spacing: 8, runSpacing: 8, children: [
+        if (_isCoverMode)
+          SizedBox(
+              key: const ValueKey('cover-input'),
+              width: width,
+              child: field(true)),
+        SizedBox(
+            key: const ValueKey('secret-input'),
+            width: width,
+            child: field(false)),
+      ]);
+    });
+  }
+
   Widget _buildCompactComposer(
     BuildContext context,
     String Function(BuildContext, String) t,
@@ -2005,14 +2124,17 @@ class ChatViewState extends ConsumerState<ChatView> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
         child: Card(
-          key: _composerKey,
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Row(
+                _messageFields(context, coverLengthLimit, compact: true),
+                const SizedBox(height: 4),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FocusTraversalOrder(
                       order: const NumericFocusOrder(3),
@@ -2026,7 +2148,6 @@ class ChatViewState extends ConsumerState<ChatView> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
                     SizedBox(
                       width: 120,
                       child: Row(
@@ -2062,42 +2183,14 @@ class ChatViewState extends ConsumerState<ChatView> {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    SizedBox(
-                      width: 20,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.visibility_outlined,
-                              size: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.arrow_right_alt,
-                                  size: 8,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant),
-                              Icon(Icons.delete_outline,
-                                  size: 8,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch.adaptive(
-                      value: _deleteAfterRead,
-                      onChanged: (v) {
-                        _setDeleteAfterRead(v);
-                      },
-                    ),
-                    const Spacer(),
+                    Tooltip(
+                        message: t(context, 'deleteAfterRead'),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.auto_delete_outlined, size: 18),
+                          Switch.adaptive(
+                              value: _deleteAfterRead,
+                              onChanged: _setDeleteAfterRead),
+                        ])),
                     const PassphraseButton(iconSize: 18),
                     IconButton(
                       icon: const Icon(Icons.copy_outlined, size: 20),
@@ -2110,84 +2203,6 @@ class ChatViewState extends ConsumerState<ChatView> {
                       tooltip: _preparedOutputLabel(t(context, 'share')),
                       onPressed:
                           _exportActionDisabled ? null : _shareComposerOutput,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    if (_isCoverMode) ...[
-                      Expanded(
-                        child: TextField(
-                          controller: _coverCtrl,
-                          maxLines: 1,
-                          focusNode: _coverFocusNode,
-                          onTapOutside: _dismissMessageInputFocus,
-                          inputFormatters: _coverLimitInputFormatters(
-                            isCoverField: true,
-                          ),
-                          style: const TextStyle(fontSize: 13),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            labelText: t(context, 'coverText'),
-                            labelStyle: const TextStyle(fontSize: 12),
-                            suffixIcon: _buildTextFieldClearButton(
-                              controller: _coverCtrl,
-                              focusNode: _coverFocusNode,
-                              key: _coverClearButtonKey,
-                              compact: true,
-                            ),
-                            suffixIconConstraints:
-                                _clearButtonConstraints(compact: true),
-                            helperText: _coverTooShort
-                                ? t(context, 'coverTooShort')
-                                    .replaceAll('{n}', '$_coverMissingCount')
-                                : null,
-                            helperStyle: _coverTooShort
-                                ? TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
-                                    fontSize: 10)
-                                : null,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    Expanded(
-                      child: TextField(
-                        controller: _secretCtrl,
-                        maxLines: 1,
-                        focusNode: _secretFocusNode,
-                        onTapOutside: _dismissMessageInputFocus,
-                        inputFormatters: _coverLimitInputFormatters(
-                          isCoverField: false,
-                        ),
-                        style: const TextStyle(fontSize: 13),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          labelText: t(context, 'secretText'),
-                          labelStyle: const TextStyle(fontSize: 12),
-                          suffixIcon: _buildTextFieldClearButton(
-                            controller: _secretCtrl,
-                            focusNode: _secretFocusNode,
-                            key: _secretClearButtonKey,
-                            compact: true,
-                          ),
-                          suffixIconConstraints:
-                              _clearButtonConstraints(compact: true),
-                          counterText: _coverLimitCounterText(coverLengthLimit),
-                          counterStyle: _coverLengthLimitExceeded
-                              ? TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                  fontSize: 10,
-                                )
-                              : const TextStyle(fontSize: 10),
-                        ),
-                      ),
                     ),
                   ],
                 ),
@@ -2204,11 +2219,20 @@ class ChatViewState extends ConsumerState<ChatView> {
     final t = AppStrings.t;
     final coverLengthLimit = ref.watch(coverMessageLengthLimitProvider);
 
-    final isWide = MediaQuery.of(context).size.width >= 980;
-    if (isWide && !_handoffScheduled && !widget.embedded) {
+    final isWide = AdaptiveLayout.split(context);
+    if (isWide &&
+        !_handoffScheduled &&
+        !widget.embedded &&
+        widget.keyboardPhoto == null &&
+        ModalRoute.isCurrentOf(context) == true) {
       _handoffScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
+          return;
+        }
+        _handoffScheduled = false;
+        if (!AdaptiveLayout.split(context) ||
+            ModalRoute.of(context)?.isCurrent != true) {
           return;
         }
         Navigator.of(context).pop({
@@ -2219,7 +2243,7 @@ class ChatViewState extends ConsumerState<ChatView> {
       // Do not return SizedBox.shrink() here, let it render normally while popping to avoid a black flash
     }
 
-    // Detect tight mobile landscape – sacrifice message list for composer space.
+    // Use a compact composer in short windows without losing the thread.
     // Do NOT include viewInsets (keyboard) in this condition: the keyboard
     // opening must not flip the layout, otherwise TextFields lose focus and
     // the keyboard immediately closes again (oscillation).
@@ -2232,21 +2256,6 @@ class ChatViewState extends ConsumerState<ChatView> {
             ? 300.0
             : 280.0;
     final showComposer = !_isSearching;
-    final showMessageList = !tightLandscape || _isSearching;
-
-    // Schedule composer height measurement after layout to avoid querying size during build.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final renderBox =
-          _composerKey.currentContext?.findRenderObject() as RenderBox?;
-      final measured = renderBox?.size.height;
-      if (measured != null &&
-          measured > 0 &&
-          measured != _composerHeight &&
-          mounted) {
-        setState(() => _composerHeight = measured);
-      }
-    });
-
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
@@ -2283,6 +2292,11 @@ class ChatViewState extends ConsumerState<ChatView> {
           ],
         ),
         actions: [
+          if (_usesProtocolV3)
+            if (widget.keyboardPhoto != null || _handoffScheduled)
+              _imageMenu()
+            else
+              PhotoHint(child: _imageMenu()),
           IconButton(
             tooltip: t(context, 'search'),
             icon: Icon(_isSearching ? Icons.search_off : Icons.search),
@@ -2448,836 +2462,851 @@ class ChatViewState extends ConsumerState<ChatView> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          if (_isSearching)
-            Material(
-              elevation: 1,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _searchCtrl,
-                        focusNode: _searchFocusNode,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          hintText: t(context, 'search'),
-                          prefixIcon: const Icon(Icons.search, size: 20),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(20),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: _ChatBody(
+          banner:
+              _showUnverifiedBanner ? _buildUnverifiedBanner(context) : null,
+          search: !_isSearching
+              ? null
+              : Material(
+                  elevation: 1,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _searchCtrl,
+                            focusNode: _searchFocusNode,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              hintText: t(context, 'search'),
+                              prefixIcon: const Icon(Icons.search, size: 20),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                            ),
+                            onTapOutside: (_) =>
+                                FocusScope.of(context).unfocus(),
+                            onChanged: (val) {
+                              _searchQuery = val.trim().toLowerCase();
+                              _runSearch();
+                            },
+                            onSubmitted: (_) => _navigateSearch(1),
                           ),
                         ),
-                        onTapOutside: (_) => FocusScope.of(context).unfocus(),
-                        onChanged: (val) {
-                          _searchQuery = val.trim().toLowerCase();
-                          _runSearch();
-                        },
-                        onSubmitted: (_) => _navigateSearch(1),
-                      ),
+                        const SizedBox(width: 4),
+                        if (_searchInProgress)
+                          const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else if (_searchMatchIds.isNotEmpty)
+                          Text(
+                            '${_searchIndex + 1}/${_searchMatchIds.length}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          )
+                        else if (_searchQuery.isNotEmpty)
+                          Text(
+                            '0/0',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        IconButton(
+                          icon: const Icon(Icons.keyboard_arrow_up, size: 20),
+                          onPressed: _searchMatchIds.isEmpty
+                              ? null
+                              : () => _navigateSearch(1),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints(minWidth: 32, minHeight: 32),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+                          onPressed: _searchMatchIds.isEmpty
+                              ? null
+                              : () => _navigateSearch(-1),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints(minWidth: 32, minHeight: 32),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: _stopSearch,
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints(minWidth: 32, minHeight: 32),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    if (_searchInProgress)
-                      const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    else if (_searchMatchIds.isNotEmpty)
-                      Text(
-                        '${_searchIndex + 1}/${_searchMatchIds.length}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      )
-                    else if (_searchQuery.isNotEmpty)
-                      Text(
-                        '0/0',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    IconButton(
-                      icon: const Icon(Icons.keyboard_arrow_up, size: 20),
-                      onPressed: _searchMatchIds.isEmpty
-                          ? null
-                          : () => _navigateSearch(1),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 32, minHeight: 32),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-                      onPressed: _searchMatchIds.isEmpty
-                          ? null
-                          : () => _navigateSearch(-1),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 32, minHeight: 32),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close, size: 20),
-                      onPressed: _stopSearch,
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 32, minHeight: 32),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          if (_showUnverifiedBanner) _buildUnverifiedBanner(context),
-          if (showMessageList)
-            Expanded(
-              child: StreamBuilder<List<MessageRecord>>(
-                stream: ref.read(messagesRepositoryProvider).watchThread(
-                    widget.contact.identityId,
-                    limit: _isSearching ? 999999 : _messageLimit),
-                builder: (context, snapshot) {
-                  final all = snapshot.data ?? const <MessageRecord>[];
-                  final effectiveTag = ref.watch(effectiveKeyTagProvider);
-                  final thread = all.where((m) {
-                    if (effectiveTag == null) return true;
-                    return m.keyTag == effectiveTag;
-                  }).toList()
-                    ..sort((a, b) {
-                      final byTs = a.timestamp.compareTo(b.timestamp);
-                      if (byTs != 0) return byTs;
-                      return a.id.compareTo(b.id);
-                    });
+          thread: StreamBuilder<List<MessageRecord>>(
+            key: ObjectKey(_imageScope),
+            stream: ref.read(messagesRepositoryProvider).watchThread(
+                widget.contact.identityId,
+                limit: _isSearching ? 999999 : _messageLimit),
+            builder: (context, snapshot) {
+              final all = snapshot.data ?? const <MessageRecord>[];
+              final effectiveTag = ref.watch(effectiveKeyTagProvider);
+              final locked = ref.watch(appNeedsUnlockProvider);
+              final thread = all.where((m) {
+                if (locked || (m.isV3Encrypted && m.keyTag != effectiveTag)) {
+                  return false;
+                }
+                if (effectiveTag == null) return true;
+                return m.keyTag == effectiveTag;
+              }).toList()
+                ..sort((a, b) {
+                  final byTs = a.timestamp.compareTo(b.timestamp);
+                  if (byTs != 0) return byTs;
+                  return a.id.compareTo(b.id);
+                });
 
-                  _cachedThread = thread;
+              _cachedThread = thread;
 
-                  if (_needsSearchOnDataLoad && thread.isNotEmpty) {
-                    _needsSearchOnDataLoad = false;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) _runSearch();
-                    });
-                  }
+              if (_needsSearchOnDataLoad && thread.isNotEmpty) {
+                _needsSearchOnDataLoad = false;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _runSearch();
+                });
+              }
 
-                  final newestTs = thread.isEmpty ? 0 : thread.last.timestamp;
-                  if (newestTs > _lastNewestTimestamp &&
-                      _lastNewestTimestamp > 0) {
-                    _scrollToBottom();
-                  }
-                  _lastNewestTimestamp = newestTs;
-                  _lastMessageCount = thread.length;
+              final newestTs = thread.isEmpty ? 0 : thread.last.timestamp;
+              if (newestTs > _lastNewestTimestamp && _lastNewestTimestamp > 0) {
+                _scrollToBottom();
+              }
+              _lastNewestTimestamp = newestTs;
+              _lastMessageCount = thread.length;
 
-                  if (thread.isEmpty) {
-                    return Center(child: Text(t(context, 'noMessagesYet')));
-                  }
+              if (thread.isEmpty) {
+                return Center(child: Text(t(context, 'noMessagesYet')));
+              }
 
-                  final media = MediaQuery.of(context);
-                  final bottomInset = media.viewInsets.bottom;
-                  final safeBottom = media.padding.bottom;
-                  const basePad = 8.0;
-                  final bottomPadding = basePad + bottomInset + safeBottom;
-                  return ListView.builder(
-                    controller: _scrollController,
-                    reverse: true,
-                    physics: const ClampingScrollPhysics(),
-                    padding: EdgeInsets.fromLTRB(12, bottomPadding, 12, 12),
-                    itemCount: thread.length,
-                    itemBuilder: (context, index) {
-                      final m = thread[thread.length - 1 - index];
-                      final incoming = m.direction == 'incoming';
-                      final when = DateTime.fromMillisecondsSinceEpoch(
-                          m.timestamp * 1000);
-                      final nowSec =
-                          DateTime.now().millisecondsSinceEpoch ~/ 1000;
-                      final expired =
-                          m.expireAfter != null && m.expireAfter! < nowSec;
-                      final isEncrypted = m.isV3Encrypted ||
-                          (m.ciphertextBase64 != null && m.nonceBase64 != null);
+              return ListView.builder(
+                controller: _scrollController,
+                reverse: true,
+                physics: const ClampingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                itemCount: thread.length,
+                itemBuilder: (context, index) {
+                  final m = thread[thread.length - 1 - index];
+                  final incoming = m.direction == 'incoming';
+                  final when =
+                      DateTime.fromMillisecondsSinceEpoch(m.timestamp * 1000);
+                  final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+                  final expired =
+                      m.expireAfter != null && m.expireAfter! < nowSec;
+                  final isEncrypted = m.isV3Encrypted ||
+                      (m.ciphertextBase64 != null && m.nonceBase64 != null);
 
-                      return FutureBuilder<String?>(
-                        future: _decryptionPrimed ? _getDecryptFuture(m) : null,
-                        builder: (context, snapshot) {
-                          final decrypted =
-                              snapshot.data ?? _decryptedCache[m.id];
+                  return FutureBuilder<String?>(
+                    future: _decryptionPrimed ? _getDecryptFuture(m) : null,
+                    builder: (context, snapshot) {
+                      final decrypted = snapshot.data ?? _decryptedCache[m.id];
 
-                          if (isEncrypted && !_decryptionPrimed) {
-                            return Align(
-                              alignment: incoming
-                                  ? Alignment.centerLeft
-                                  : Alignment.centerRight,
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 4),
-                                child: Container(
-                                  width: 132,
-                                  height: 44,
-                                  decoration: ShapeDecoration(
-                                    color: incoming
-                                        ? Theme.of(context)
-                                            .colorScheme
-                                            .surfaceContainerHighest
-                                        : Theme.of(context)
-                                            .colorScheme
-                                            .primary
-                                            .withValues(alpha: 0.14),
-                                    shape: ContinuousRectangleBorder(
-                                      borderRadius: BorderRadius.circular(28),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }
-
-                          if (isEncrypted &&
-                              decrypted == null &&
-                              snapshot.connectionState ==
-                                  ConnectionState.done) {
-                            // Encrypted message whose plaintext could not be
-                            // recovered (FS ratchet gone, or old FS message
-                            // without the isFsEncrypted flag).
-                            return Align(
-                              alignment: incoming
-                                  ? Alignment.centerLeft
-                                  : Alignment.centerRight,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 4, horizontal: 8),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 8),
-                                  decoration: ShapeDecoration(
-                                    color: Theme.of(context)
+                      if (isEncrypted && !_decryptionPrimed) {
+                        return Align(
+                          alignment: incoming
+                              ? Alignment.centerLeft
+                              : Alignment.centerRight,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Container(
+                              width: 132,
+                              height: 44,
+                              decoration: ShapeDecoration(
+                                color: incoming
+                                    ? Theme.of(context)
                                         .colorScheme
                                         .surfaceContainerHighest
-                                        .withValues(alpha: 0.5),
-                                    shape: ContinuousRectangleBorder(
-                                      borderRadius: BorderRadius.circular(28),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.lock_outline,
-                                          size: 14,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant),
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        child: Text(
-                                          t(context,
-                                              'security.fs.message_expired_fs'),
-                                          style: TextStyle(
-                                            fontStyle: FontStyle.italic,
-                                            fontSize: 13,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                    : Theme.of(context)
+                                        .colorScheme
+                                        .primary
+                                        .withValues(alpha: 0.14),
+                                shape: ContinuousRectangleBorder(
+                                  borderRadius: BorderRadius.circular(28),
                                 ),
                               ),
-                            );
-                          }
-                          if (isEncrypted && decrypted == null) {
-                            return const SizedBox.shrink();
-                          }
+                            ),
+                          ),
+                        );
+                      }
 
-                          final revealed = _revealedIds.contains(m.id);
-                          final decryptedText =
-                              decrypted ?? (isEncrypted ? null : m.text);
-                          final displayTextRaw = expired
-                              ? t(context, 'messageExpired')
-                              : revealed
-                                  ? (m.rawSource ??
-                                      decryptedText ??
-                                      t(context, 'decryptError'))
-                                  : (decryptedText ??
-                                      (isEncrypted
-                                          ? t(context, 'decryptError')
-                                          : (m.text ?? '')));
-                          final strippedDisplayText =
-                              _stripZeroWidth(displayTextRaw.trimRight());
-                          final displayText = strippedDisplayText.isEmpty &&
-                                  m.effectiveClassification ==
-                                      FsMessageClassification.fsNegotiation
-                              ? t(context, 'security.fs.cls.negotiation')
-                              : strippedDisplayText;
-
-                          final isSearchMatch =
-                              _isSearching && _searchMatchIds.contains(m.id);
-                          final isCurrentMatch = isSearchMatch &&
-                              _searchIndex < _searchMatchIds.length &&
-                              _searchMatchIds[_searchIndex] == m.id;
-                          final searchKey =
-                              isSearchMatch ? _searchResultKeys[m.id] : null;
-
-                          return Align(
-                            key: searchKey,
-                            alignment: incoming
-                                ? Alignment.centerLeft
-                                : Alignment.centerRight,
-                            child: GestureDetector(
-                              onTap: revealed
-                                  ? () {
-                                      setState(() {
-                                        _revealedIds.remove(m.id);
-                                        _revealTimers[m.id]?.cancel();
-                                        _revealTimers.remove(m.id);
-                                      });
-                                    }
-                                  : null,
-                              onLongPressStart: (details) {
-                                _showMessageContextMenu(context, m, displayText,
-                                    position: details.globalPosition);
-                              },
-                              onSecondaryTapDown: (details) {
-                                _showMessageContextMenu(context, m, displayText,
-                                    position: details.globalPosition);
-                              },
-                              child: LayoutBuilder(
-                                builder: (context, constraints) {
-                                  final maxWidth = constraints.maxWidth;
-                                  final bubbleMaxWidth = maxWidth < 600
-                                      ? maxWidth * 0.8
-                                      : maxWidth < 520
-                                          ? maxWidth
-                                          : 520.0;
-
-                                  final baseBubbleColor = incoming
-                                      ? Theme.of(context)
+                      if (isEncrypted &&
+                          decrypted == null &&
+                          snapshot.connectionState == ConnectionState.done) {
+                        // Encrypted message whose plaintext could not be
+                        // recovered (FS ratchet gone, or old FS message
+                        // without the isFsEncrypted flag).
+                        return Align(
+                          alignment: incoming
+                              ? Alignment.centerLeft
+                              : Alignment.centerRight,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 4, horizontal: 8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              decoration: ShapeDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest
+                                    .withValues(alpha: 0.5),
+                                shape: ContinuousRectangleBorder(
+                                  borderRadius: BorderRadius.circular(28),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.lock_outline,
+                                      size: 14,
+                                      color: Theme.of(context)
                                           .colorScheme
-                                          .surfaceContainerHighest
-                                      : Theme.of(context)
-                                          .colorScheme
-                                          .primary
-                                          .withValues(alpha: 0.22);
-                                  final bubbleColor = isCurrentMatch
-                                      ? Theme.of(context)
-                                          .colorScheme
-                                          .primaryContainer
-                                      : baseBubbleColor;
-
-                                  final bubbleShape = ContinuousRectangleBorder(
-                                    borderRadius: BorderRadius.circular(28),
-                                    side: isCurrentMatch
-                                        ? BorderSide(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .primary,
-                                            width: 2,
-                                          )
-                                        : BorderSide.none,
-                                  );
-
-                                  Widget bubbleContent = Container(
-                                    padding: const EdgeInsets.all(12),
-                                    constraints: BoxConstraints(
-                                        maxWidth: bubbleMaxWidth),
-                                    decoration: ShapeDecoration(
-                                      color: bubbleColor,
-                                      shape: bubbleShape,
+                                          .onSurfaceVariant),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      t(context,
+                                          'security.fs.message_expired_fs'),
+                                      style: TextStyle(
+                                        fontStyle: FontStyle.italic,
+                                        fontSize: 13,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
                                     ),
-                                    child: Column(
-                                      crossAxisAlignment: incoming
-                                          ? CrossAxisAlignment.start
-                                          : CrossAxisAlignment.end,
-                                      children: [
-                                        _shouldLinkify(displayText)
-                                            ? Linkify(
-                                                onOpen: (link) async {
-                                                  final url =
-                                                      Uri.parse(link.url);
-                                                  if (await canLaunchUrl(url)) {
-                                                    await launchUrl(url,
-                                                        mode: LaunchMode
-                                                            .externalApplication);
-                                                  }
-                                                },
-                                                text: displayText,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyMedium,
-                                                linkStyle: TextStyle(
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                                  decoration:
-                                                      TextDecoration.underline,
-                                                ),
-                                                options: const LinkifyOptions(
-                                                    humanize: false),
-                                              )
-                                            : Text(
-                                                displayText,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyMedium,
-                                              ),
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            FsMessageClassificationIcon(
-                                              classification:
-                                                  m.effectiveClassification,
-                                              size: 11,
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              '${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}',
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                      if (isEncrypted && decrypted == null) {
+                        return const SizedBox.shrink();
+                      }
+
+                      final revealed = _revealedIds.contains(m.id);
+                      final decryptedText =
+                          decrypted ?? (isEncrypted ? null : m.text);
+                      final displayTextRaw = expired
+                          ? t(context, 'messageExpired')
+                          : revealed
+                              ? (m.rawSource ??
+                                  decryptedText ??
+                                  t(context, 'decryptError'))
+                              : (decryptedText ??
+                                  (isEncrypted
+                                      ? t(context, 'decryptError')
+                                      : (m.text ?? '')));
+                      final strippedDisplayText =
+                          _stripZeroWidth(displayTextRaw.trimRight());
+                      final displayText = strippedDisplayText.isEmpty &&
+                              m.effectiveClassification ==
+                                  FsMessageClassification.fsNegotiation
+                          ? t(context, 'security.fs.cls.negotiation')
+                          : strippedDisplayText;
+
+                      final compact = m.isV3Encrypted &&
+                          displayText == ImageFormatV1.compactLabel;
+                      final isSearchMatch =
+                          _isSearching && _searchMatchIds.contains(m.id);
+                      final isCurrentMatch = isSearchMatch &&
+                          _searchIndex < _searchMatchIds.length &&
+                          _searchMatchIds[_searchIndex] == m.id;
+                      final searchKey =
+                          isSearchMatch ? _searchResultKeys[m.id] : null;
+
+                      return Align(
+                        key: searchKey,
+                        alignment: incoming
+                            ? Alignment.centerLeft
+                            : Alignment.centerRight,
+                        child: GestureDetector(
+                          onTap: revealed
+                              ? () {
+                                  setState(() {
+                                    _revealedIds.remove(m.id);
+                                    _revealTimers[m.id]?.cancel();
+                                    _revealTimers.remove(m.id);
+                                  });
+                                }
+                              : null,
+                          onLongPressStart: (details) {
+                            _showMessageContextMenu(context, m, displayText,
+                                position: details.globalPosition);
+                          },
+                          onSecondaryTapDown: (details) {
+                            _showMessageContextMenu(context, m, displayText,
+                                position: details.globalPosition);
+                          },
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final maxWidth = constraints.maxWidth;
+                              final bubbleMaxWidth = maxWidth < 600
+                                  ? maxWidth * 0.8
+                                  : maxWidth < 520
+                                      ? maxWidth
+                                      : 520.0;
+
+                              final baseBubbleColor = incoming
+                                  ? Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest
+                                  : Theme.of(context)
+                                      .colorScheme
+                                      .primary
+                                      .withValues(alpha: 0.22);
+                              final bubbleColor = isCurrentMatch
+                                  ? Theme.of(context)
+                                      .colorScheme
+                                      .primaryContainer
+                                  : baseBubbleColor;
+
+                              final bubbleShape = ContinuousRectangleBorder(
+                                borderRadius: BorderRadius.circular(28),
+                                side: isCurrentMatch
+                                    ? BorderSide(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                        width: 2,
+                                      )
+                                    : BorderSide.none,
+                              );
+
+                              Widget bubbleContent = Container(
+                                padding: const EdgeInsets.all(12),
+                                constraints:
+                                    BoxConstraints(maxWidth: bubbleMaxWidth),
+                                decoration: ShapeDecoration(
+                                  color: bubbleColor,
+                                  shape: bubbleShape,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: incoming
+                                      ? CrossAxisAlignment.start
+                                      : CrossAxisAlignment.end,
+                                  children: [
+                                    if (!expired &&
+                                        (m.imageDigest != null || compact))
+                                      TextButton.icon(
+                                          icon:
+                                              const Icon(Icons.image_outlined),
+                                          onPressed: (!compact &&
+                                                      m.imageBody == null) ||
+                                                  (m.deleteAfterRead &&
+                                                      m.readAt != null)
+                                              ? null
+                                              : () => _openAttachment(m),
+                                          label: Text(
+                                              !compact && m.imageBody == null
+                                                  ? PhotoLabel.reopen.of(context)
+                                                  : PhotoLabel.open.of(context)))
+                                    else
+                                      _shouldLinkify(displayText)
+                                          ? Linkify(
+                                              onOpen: (link) async {
+                                                final url = Uri.parse(link.url);
+                                                if (await canLaunchUrl(url)) {
+                                                  await launchUrl(url,
+                                                      mode: LaunchMode
+                                                          .externalApplication);
+                                                }
+                                              },
+                                              text: displayText,
                                               style: Theme.of(context)
                                                   .textTheme
-                                                  .bodySmall,
+                                                  .bodyMedium,
+                                              linkStyle: TextStyle(
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .primary,
+                                                decoration:
+                                                    TextDecoration.underline,
+                                              ),
+                                              options: const LinkifyOptions(
+                                                  humanize: false),
+                                            )
+                                          : Text(
+                                              displayText,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodyMedium,
                                             ),
-                                          ],
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        FsMessageClassificationIcon(
+                                          classification:
+                                              m.effectiveClassification,
+                                          size: 11,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
                                         ),
                                       ],
                                     ),
-                                  );
+                                  ],
+                                ),
+                              );
 
-                                  if (revealed) {
-                                    bubbleContent = DottedBorder(
-                                      options: CustomPathDottedBorderOptions(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .outline,
-                                        strokeWidth: 2,
-                                        dashPattern: const [6, 4],
-                                        customPath: (size) => bubbleShape
-                                            .getOuterPath(Offset.zero & size),
-                                      ),
-                                      child: bubbleContent,
-                                    );
-                                  }
+                              if (revealed) {
+                                bubbleContent = DottedBorder(
+                                  options: CustomPathDottedBorderOptions(
+                                    color:
+                                        Theme.of(context).colorScheme.outline,
+                                    strokeWidth: 2,
+                                    dashPattern: const [6, 4],
+                                    customPath: (size) => bubbleShape
+                                        .getOuterPath(Offset.zero & size),
+                                  ),
+                                  child: bubbleContent,
+                                );
+                              }
 
-                                  return Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(vertical: 4),
-                                    child: bubbleContent,
-                                  );
-                                },
-                              ),
-                            ),
-                          );
-                        },
+                              return Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 4),
+                                child: bubbleContent,
+                              );
+                            },
+                          ),
+                        ),
                       );
                     },
                   );
                 },
-              ),
-            ),
-          if (showComposer)
-            if (tightLandscape)
-              Expanded(
-                  child: _buildCompactComposer(context, t, coverLengthLimit))
-            else
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                  child: Card(
-                    key: _composerKey,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: FocusScope(
-                        child: FocusTraversalGroup(
-                          policy: OrderedTraversalPolicy(),
-                          child: SingleChildScrollView(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                      maxHeight: portraitComposerMaxHeight),
-                                  child: SingleChildScrollView(
-                                    child: Column(
-                                      children: [
-                                        LayoutBuilder(
-                                          builder: (context, constraints) {
-                                            final singleRow =
-                                                constraints.maxWidth >= 360;
-                                            final compactControls =
-                                                constraints.maxWidth < 400;
-                                            final optionSpacing =
-                                                compactControls ? 8.0 : 12.0;
-                                            final toggleMinSize =
-                                                compactControls ? 32.0 : 36.0;
-                                            final togglePadding =
-                                                compactControls
-                                                    ? const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 6,
-                                                        vertical: 3,
-                                                      )
-                                                    : const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 8,
-                                                        vertical: 4,
-                                                      );
-                                            final toggleIconSize =
-                                                compactControls ? 18.0 : 20.0;
-                                            final expiryWidth =
-                                                compactControls ? 122.0 : 140.0;
-                                            final expiryIconSize =
-                                                compactControls ? 18.0 : 20.0;
-                                            final deleteIconColumnWidth =
-                                                compactControls ? 18.0 : 20.0;
-                                            final deletePrimaryIconSize =
-                                                compactControls ? 12.0 : 14.0;
-                                            final deleteSecondaryIconSize =
-                                                compactControls ? 8.0 : 10.0;
-                                            final toggle = FocusTraversalOrder(
-                                              order: const NumericFocusOrder(5),
-                                              child: _buildOutputModeToggle(
-                                                context: context,
-                                                minSize: toggleMinSize,
-                                                iconSize: toggleIconSize,
-                                                padding: togglePadding,
-                                              ),
-                                            );
-
-                                            final expiry = FocusTraversalOrder(
-                                              order: const NumericFocusOrder(6),
-                                              child: SizedBox(
-                                                width: expiryWidth,
-                                                child: Row(
-                                                  children: [
-                                                    Icon(
-                                                      Icons
-                                                          .hourglass_bottom_outlined,
-                                                      size: expiryIconSize,
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .onSurfaceVariant,
+              );
+            },
+          ),
+          composer: !showComposer
+              ? null
+              : tightLandscape
+                  ? _buildCompactComposer(context, t, coverLengthLimit)
+                  : SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: FocusScope(
+                              child: FocusTraversalGroup(
+                                policy: OrderedTraversalPolicy(),
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                            maxHeight:
+                                                portraitComposerMaxHeight),
+                                        child: SingleChildScrollView(
+                                          child: Column(
+                                            children: [
+                                              LayoutBuilder(
+                                                builder:
+                                                    (context, constraints) {
+                                                  final compactControls =
+                                                      constraints.maxWidth <
+                                                          400;
+                                                  final optionSpacing =
+                                                      compactControls
+                                                          ? 8.0
+                                                          : 12.0;
+                                                  final toggleMinSize =
+                                                      compactControls
+                                                          ? 32.0
+                                                          : 36.0;
+                                                  final togglePadding =
+                                                      compactControls
+                                                          ? const EdgeInsets
+                                                              .symmetric(
+                                                              horizontal: 6,
+                                                              vertical: 3,
+                                                            )
+                                                          : const EdgeInsets
+                                                              .symmetric(
+                                                              horizontal: 8,
+                                                              vertical: 4,
+                                                            );
+                                                  final toggleIconSize =
+                                                      compactControls
+                                                          ? 18.0
+                                                          : 20.0;
+                                                  final expiryWidth =
+                                                      compactControls
+                                                          ? 122.0
+                                                          : 140.0;
+                                                  final expiryIconSize =
+                                                      compactControls
+                                                          ? 18.0
+                                                          : 20.0;
+                                                  final deleteIconColumnWidth =
+                                                      compactControls
+                                                          ? 18.0
+                                                          : 20.0;
+                                                  final deletePrimaryIconSize =
+                                                      compactControls
+                                                          ? 12.0
+                                                          : 14.0;
+                                                  final deleteSecondaryIconSize =
+                                                      compactControls
+                                                          ? 8.0
+                                                          : 10.0;
+                                                  final toggle =
+                                                      FocusTraversalOrder(
+                                                    order:
+                                                        const NumericFocusOrder(
+                                                            5),
+                                                    child:
+                                                        _buildOutputModeToggle(
+                                                      context: context,
+                                                      minSize: toggleMinSize,
+                                                      iconSize: toggleIconSize,
+                                                      padding: togglePadding,
                                                     ),
-                                                    SizedBox(
-                                                        width: compactControls
-                                                            ? 2
-                                                            : 4),
+                                                  );
+
+                                                  final expiry =
+                                                      FocusTraversalOrder(
+                                                    order:
+                                                        const NumericFocusOrder(
+                                                            6),
+                                                    child: SizedBox(
+                                                      width: expiryWidth,
+                                                      child: Row(
+                                                        children: [
+                                                          Icon(
+                                                            Icons
+                                                                .hourglass_bottom_outlined,
+                                                            size:
+                                                                expiryIconSize,
+                                                            color: Theme.of(
+                                                                    context)
+                                                                .colorScheme
+                                                                .onSurfaceVariant,
+                                                          ),
+                                                          SizedBox(
+                                                              width:
+                                                                  compactControls
+                                                                      ? 2
+                                                                      : 4),
+                                                          Expanded(
+                                                            child:
+                                                                DropdownButton<
+                                                                    int?>(
+                                                              menuWidth: 180,
+                                                              isExpanded: true,
+                                                              isDense: true,
+                                                              value:
+                                                                  _selectedExpiryMinutes,
+                                                              items:
+                                                                  _expiryOptions
+                                                                      .map(
+                                                                        (opt) =>
+                                                                            DropdownMenuItem<int?>(
+                                                                          value:
+                                                                              opt.minutes,
+                                                                          child:
+                                                                              Text(
+                                                                            _expiryLabel(context,
+                                                                                opt),
+                                                                            overflow:
+                                                                                TextOverflow.ellipsis,
+                                                                            style:
+                                                                                TextStyle(
+                                                                              fontSize: compactControls ? 13 : null,
+                                                                            ),
+                                                                          ),
+                                                                        ),
+                                                                      )
+                                                                      .toList(),
+                                                              onChanged: (val) {
+                                                                _setComposerExpiry(
+                                                                    val);
+                                                              },
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  );
+
+                                                  final deleteSwitch =
+                                                      FocusTraversalOrder(
+                                                    order:
+                                                        const NumericFocusOrder(
+                                                            7),
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      mainAxisAlignment:
+                                                          MainAxisAlignment.end,
+                                                      children: [
+                                                        SizedBox(
+                                                          width:
+                                                              deleteIconColumnWidth,
+                                                          child: Column(
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
+                                                            children: [
+                                                              Icon(
+                                                                Icons
+                                                                    .visibility_outlined,
+                                                                size:
+                                                                    deletePrimaryIconSize,
+                                                                color: Theme.of(
+                                                                        context)
+                                                                    .colorScheme
+                                                                    .onSurfaceVariant,
+                                                              ),
+                                                              Row(
+                                                                mainAxisSize:
+                                                                    MainAxisSize
+                                                                        .min,
+                                                                mainAxisAlignment:
+                                                                    MainAxisAlignment
+                                                                        .center,
+                                                                children: [
+                                                                  Icon(
+                                                                    Icons
+                                                                        .arrow_right_alt,
+                                                                    size:
+                                                                        deleteSecondaryIconSize,
+                                                                    color: Theme.of(
+                                                                            context)
+                                                                        .colorScheme
+                                                                        .onSurfaceVariant,
+                                                                  ),
+                                                                  Icon(
+                                                                    Icons
+                                                                        .delete_outline,
+                                                                    size:
+                                                                        deleteSecondaryIconSize,
+                                                                    color: Theme.of(
+                                                                            context)
+                                                                        .colorScheme
+                                                                        .onSurfaceVariant,
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                        SizedBox(
+                                                            width:
+                                                                compactControls
+                                                                    ? 2
+                                                                    : 4),
+                                                        Switch.adaptive(
+                                                          value:
+                                                              _deleteAfterRead,
+                                                          materialTapTargetSize:
+                                                              MaterialTapTargetSize
+                                                                  .shrinkWrap,
+                                                          onChanged: (v) {
+                                                            _setDeleteAfterRead(
+                                                                v);
+                                                          },
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  );
+
+                                                  if (constraints.maxWidth >= 248) {
+                                                        return Row(
+                                                          children: [
+                                                            toggle,
+                                                            SizedBox(width: optionSpacing),
+                                                            Expanded(
+                                                              child: Align(
+                                                                alignment: AlignmentDirectional.centerEnd,
+                                                                child: expiry,
+                                                              ),
+                                                            ),
+                                                            SizedBox(width: optionSpacing),
+                                                            deleteSwitch,
+                                                          ],
+                                                        );
+                                                      }
+
+                                                      return Wrap(
+                                                    spacing: optionSpacing,
+                                                    runSpacing: 8,
+                                                    crossAxisAlignment:
+                                                        WrapCrossAlignment
+                                                            .center,
+                                                    alignment: WrapAlignment
+                                                        .spaceBetween,
+                                                    children: [
+                                                      toggle,
+                                                      expiry,
+                                                      deleteSwitch,
+                                                    ],
+                                                  );
+                                                },
+                                              ),
+                                              const SizedBox(height: 8),
+                                              _messageFields(
+                                                  context, coverLengthLimit,
+                                                  compact: false),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          const PassphraseButton(),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Align(
+                                              alignment: Alignment.centerRight,
+                                              child: ConstrainedBox(
+                                                constraints:
+                                                    const BoxConstraints(
+                                                        maxWidth: 260),
+                                                child: Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.end,
+                                                  children: [
                                                     Expanded(
                                                       child:
-                                                          DropdownButton<int?>(
-                                                        isExpanded: true,
-                                                        isDense: true,
-                                                        value:
-                                                            _selectedExpiryMinutes,
-                                                        items: _expiryOptions
-                                                            .map(
-                                                              (opt) =>
-                                                                  DropdownMenuItem<
-                                                                      int?>(
-                                                                value:
-                                                                    opt.minutes,
-                                                                child: Text(
-                                                                  _expiryLabel(
-                                                                      context,
-                                                                      opt),
-                                                                  overflow:
-                                                                      TextOverflow
-                                                                          .ellipsis,
-                                                                  style:
-                                                                      TextStyle(
-                                                                    fontSize:
-                                                                        compactControls
-                                                                            ? 13
-                                                                            : null,
-                                                                  ),
+                                                          FocusTraversalOrder(
+                                                        order:
+                                                            const NumericFocusOrder(
+                                                                3),
+                                                        child:
+                                                            OutlinedButton.icon(
+                                                          onPressed:
+                                                              _exportActionDisabled
+                                                                  ? null
+                                                                  : _copyComposerOutput,
+                                                          icon: const Icon(
+                                                              Icons
+                                                                  .copy_outlined,
+                                                              size: 18),
+                                                          label: FittedBox(
+                                                              fit: BoxFit
+                                                                  .scaleDown,
+                                                              child: Text(
+                                                                _preparedOutputLabel(
+                                                                  t(context,
+                                                                      'copy'),
                                                                 ),
-                                                              ),
-                                                            )
-                                                            .toList(),
-                                                        onChanged: (val) {
-                                                          _setComposerExpiry(
-                                                              val);
-                                                        },
+                                                              )),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Expanded(
+                                                      child:
+                                                          FocusTraversalOrder(
+                                                        order:
+                                                            const NumericFocusOrder(
+                                                                4),
+                                                        child:
+                                                            OutlinedButton.icon(
+                                                          onPressed:
+                                                              _exportActionDisabled
+                                                                  ? null
+                                                                  : _shareComposerOutput,
+                                                          icon: const Icon(
+                                                              Icons
+                                                                  .ios_share_outlined,
+                                                              size: 18),
+                                                          label: FittedBox(
+                                                              fit: BoxFit
+                                                                  .scaleDown,
+                                                              child: Text(
+                                                                _preparedOutputLabel(
+                                                                  t(context,
+                                                                      'share'),
+                                                                ),
+                                                              )),
+                                                        ),
                                                       ),
                                                     ),
                                                   ],
                                                 ),
                                               ),
-                                            );
-
-                                            final deleteSwitch =
-                                                FocusTraversalOrder(
-                                              order: const NumericFocusOrder(7),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.end,
-                                                children: [
-                                                  SizedBox(
-                                                    width:
-                                                        deleteIconColumnWidth,
-                                                    child: Column(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        Icon(
-                                                          Icons
-                                                              .visibility_outlined,
-                                                          size:
-                                                              deletePrimaryIconSize,
-                                                          color: Theme.of(
-                                                                  context)
-                                                              .colorScheme
-                                                              .onSurfaceVariant,
-                                                        ),
-                                                        Row(
-                                                          mainAxisSize:
-                                                              MainAxisSize.min,
-                                                          mainAxisAlignment:
-                                                              MainAxisAlignment
-                                                                  .center,
-                                                          children: [
-                                                            Icon(
-                                                              Icons
-                                                                  .arrow_right_alt,
-                                                              size:
-                                                                  deleteSecondaryIconSize,
-                                                              color: Theme.of(
-                                                                      context)
-                                                                  .colorScheme
-                                                                  .onSurfaceVariant,
-                                                            ),
-                                                            Icon(
-                                                              Icons
-                                                                  .delete_outline,
-                                                              size:
-                                                                  deleteSecondaryIconSize,
-                                                              color: Theme.of(
-                                                                      context)
-                                                                  .colorScheme
-                                                                  .onSurfaceVariant,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  SizedBox(
-                                                      width: compactControls
-                                                          ? 2
-                                                          : 4),
-                                                  Switch.adaptive(
-                                                    value: _deleteAfterRead,
-                                                    materialTapTargetSize:
-                                                        MaterialTapTargetSize
-                                                            .shrinkWrap,
-                                                    onChanged: (v) {
-                                                      _setDeleteAfterRead(v);
-                                                    },
-                                                  ),
-                                                ],
-                                              ),
-                                            );
-
-                                            if (singleRow) {
-                                              return Row(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.center,
-                                                children: [
-                                                  toggle,
-                                                  const Spacer(),
-                                                  expiry,
-                                                  SizedBox(
-                                                      width: optionSpacing),
-                                                  deleteSwitch,
-                                                ],
-                                              );
-                                            }
-
-                                            return Wrap(
-                                              spacing: optionSpacing,
-                                              runSpacing: 8,
-                                              crossAxisAlignment:
-                                                  WrapCrossAlignment.center,
-                                              alignment:
-                                                  WrapAlignment.spaceBetween,
-                                              children: [
-                                                toggle,
-                                                expiry,
-                                                deleteSwitch,
-                                              ],
-                                            );
-                                          },
-                                        ),
-                                        const SizedBox(height: 8),
-                                        if (_isCoverMode) ...[
-                                          FocusTraversalOrder(
-                                            order: const NumericFocusOrder(1),
-                                            child: TextField(
-                                              controller: _coverCtrl,
-                                              maxLines: 2,
-                                              focusNode: _coverFocusNode,
-                                              onTapOutside:
-                                                  _dismissMessageInputFocus,
-                                              inputFormatters:
-                                                  _coverLimitInputFormatters(
-                                                isCoverField: true,
-                                              ),
-                                              decoration: InputDecoration(
-                                                labelText:
-                                                    t(context, 'coverText'),
-                                                suffixIcon:
-                                                    _buildTextFieldClearButton(
-                                                  controller: _coverCtrl,
-                                                  focusNode: _coverFocusNode,
-                                                  key: _coverClearButtonKey,
-                                                  compact: false,
-                                                ),
-                                                suffixIconConstraints:
-                                                    _clearButtonConstraints(
-                                                  compact: false,
-                                                ),
-                                                helperText: _coverTooShort
-                                                    ? t(context,
-                                                            'coverTooShort')
-                                                        .replaceAll('{n}',
-                                                            '$_coverMissingCount')
-                                                    : null,
-                                                helperStyle: _coverTooShort
-                                                    ? TextStyle(
-                                                        color: Theme.of(context)
-                                                            .colorScheme
-                                                            .error,
-                                                      )
-                                                    : null,
-                                              ),
                                             ),
                                           ),
-                                          const SizedBox(height: 8),
                                         ],
-                                        FocusTraversalOrder(
-                                          order: const NumericFocusOrder(2),
-                                          child: TextField(
-                                            controller: _secretCtrl,
-                                            maxLines: 2,
-                                            focusNode: _secretFocusNode,
-                                            onTapOutside:
-                                                _dismissMessageInputFocus,
-                                            inputFormatters:
-                                                _coverLimitInputFormatters(
-                                              isCoverField: false,
-                                            ),
-                                            decoration: InputDecoration(
-                                              labelText:
-                                                  t(context, 'secretText'),
-                                              suffixIcon:
-                                                  _buildTextFieldClearButton(
-                                                controller: _secretCtrl,
-                                                focusNode: _secretFocusNode,
-                                                key: _secretClearButtonKey,
-                                                compact: false,
-                                              ),
-                                              suffixIconConstraints:
-                                                  _clearButtonConstraints(
-                                                compact: false,
-                                              ),
-                                              counterText:
-                                                  _coverLimitCounterText(
-                                                coverLengthLimit,
-                                              ),
-                                              counterStyle:
-                                                  _coverLengthLimitExceeded
-                                                      ? TextStyle(
-                                                          color:
-                                                              Theme.of(context)
-                                                                  .colorScheme
-                                                                  .error,
-                                                        )
-                                                      : null,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    const PassphraseButton(),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Align(
-                                        alignment: Alignment.centerRight,
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                              maxWidth: 260),
-                                          child: Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.end,
-                                            children: [
-                                              Expanded(
-                                                child: FocusTraversalOrder(
-                                                  order:
-                                                      const NumericFocusOrder(
-                                                          3),
-                                                  child: OutlinedButton.icon(
-                                                    onPressed:
-                                                        _exportActionDisabled
-                                                            ? null
-                                                            : _copyComposerOutput,
-                                                    icon: const Icon(
-                                                        Icons.copy_outlined,
-                                                        size: 18),
-                                                    label: FittedBox(
-                                                        fit: BoxFit.scaleDown,
-                                                        child: Text(
-                                                          _preparedOutputLabel(
-                                                            t(context, 'copy'),
-                                                          ),
-                                                        )),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Expanded(
-                                                child: FocusTraversalOrder(
-                                                  order:
-                                                      const NumericFocusOrder(
-                                                          4),
-                                                  child: OutlinedButton.icon(
-                                                    onPressed:
-                                                        _exportActionDisabled
-                                                            ? null
-                                                            : _shareComposerOutput,
-                                                    icon: const Icon(
-                                                        Icons
-                                                            .ios_share_outlined,
-                                                        size: 18),
-                                                    label: FittedBox(
-                                                        fit: BoxFit.scaleDown,
-                                                        child: Text(
-                                                          _preparedOutputLabel(
-                                                            t(context, 'share'),
-                                                          ),
-                                                        )),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-        ],
+        ),
       ),
     );
+  }
+}
+
+/// Reserve space for history even when the keyboard or a security notice
+/// reduces the height. Keep the same editors mounted while the IME animates.
+class _ChatBody extends StatelessWidget {
+  const _ChatBody(
+      {required this.banner,
+      required this.search,
+      required this.thread,
+      required this.composer});
+  final Widget? banner;
+  final Widget? search;
+  final Widget thread;
+  final Widget? composer;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, bounds) {
+      final height = bounds.maxHeight;
+      return Column(children: [
+        if (search != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height * .55),
+            child: SingleChildScrollView(child: search),
+          ),
+        if (banner != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height * .28),
+            child: SingleChildScrollView(child: banner),
+          ),
+        Expanded(child: thread),
+        if (composer != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight: height * (banner == null ? .83 : .62)),
+            child: composer,
+          ),
+      ]);
+    });
   }
 }

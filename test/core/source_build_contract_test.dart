@@ -26,7 +26,7 @@ void main() {
     );
 
     expect(lockfile, contains('dart: ">=3.11.0 <4.0.0"'));
-    expect(lockfile, contains('flutter: ">=3.38.4"'));
+    expect(lockfile, contains('flutter: ">=3.41.0"'));
 
     expect(workflow, contains('flutter-version: 3.41.1'));
     expect(workflow, contains('rustup toolchain install 1.87.0'));

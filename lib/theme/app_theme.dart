@@ -37,17 +37,26 @@ class AppTheme {
         centerTitle: false,
       ),
       cardTheme: CardThemeData(
-        color: Colors.white.withValues(alpha: 0.70),
+        color: Colors.white.withValues(alpha: .88),
         elevation: 0,
         shape:
             ContinuousRectangleBorder(borderRadius: BorderRadius.circular(42)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.72),
+        fillColor: const Color(0xFFF9FCFD),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide:
+              BorderSide(color: scheme.outlineVariant.withValues(alpha: .55)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(color: scheme.primary, width: 2),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -79,7 +88,8 @@ class AppTheme {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: scheme.primary,
         foregroundColor: scheme.onPrimary,
-        shape: ContinuousRectangleBorder(borderRadius: BorderRadius.circular(40)),
+        shape:
+            ContinuousRectangleBorder(borderRadius: BorderRadius.circular(40)),
         elevation: 4,
       ),
       tabBarTheme: TabBarThemeData(
@@ -94,6 +104,15 @@ class AppTheme {
         indicatorColor: scheme.primary.withValues(alpha: 0.25),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
+            fontSize: 11,
+            letterSpacing: 0,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
+            color: states.contains(WidgetState.selected)
+                ? scheme.primary
+                : scheme.onSurfaceVariant)),
         backgroundColor: Colors.white.withValues(alpha: 0.20),
         indicatorColor: scheme.primary.withValues(alpha: 0.25),
         indicatorShape:
@@ -109,16 +128,16 @@ class AppTheme {
       dialogTheme: DialogThemeData(
         shape:
             ContinuousRectangleBorder(borderRadius: BorderRadius.circular(48)),
-        backgroundColor: Colors.white.withValues(alpha: 0.88),
+        backgroundColor: Colors.white,
       ),
       bottomSheetTheme: BottomSheetThemeData(
         shape: const ContinuousRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(56)),
         ),
-        backgroundColor: Colors.white.withValues(alpha: 0.92),
+        backgroundColor: Colors.white,
       ),
       listTileTheme: ListTileThemeData(
-        tileColor: Colors.white.withValues(alpha: 0.30),
+        tileColor: Colors.white.withValues(alpha: .76),
         shape:
             ContinuousRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),
@@ -150,17 +169,26 @@ class AppTheme {
         centerTitle: false,
       ),
       cardTheme: CardThemeData(
-        color: Colors.black.withValues(alpha: 0.30),
+        color: const Color(0xFF142632).withValues(alpha: .93),
         elevation: 0,
         shape:
             ContinuousRectangleBorder(borderRadius: BorderRadius.circular(42)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: Colors.black.withValues(alpha: 0.24),
+        fillColor: const Color(0xFF213541),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide:
+              BorderSide(color: scheme.outlineVariant.withValues(alpha: .55)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(color: scheme.primary, width: 2),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -203,13 +231,24 @@ class AppTheme {
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: Colors.black.withValues(alpha: 0.08),
-        indicatorShape: ContinuousRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        indicatorShape:
+            ContinuousRectangleBorder(borderRadius: BorderRadius.circular(28)),
         indicatorColor: scheme.primary.withValues(alpha: 0.35),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
+            fontSize: 11,
+            letterSpacing: 0,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
+            color: states.contains(WidgetState.selected)
+                ? scheme.primary
+                : scheme.onSurfaceVariant)),
         backgroundColor: Colors.black.withValues(alpha: 0.28),
         indicatorColor: scheme.primary.withValues(alpha: 0.35),
-        indicatorShape: ContinuousRectangleBorder(borderRadius: BorderRadius.circular(56)),
+        indicatorShape:
+            ContinuousRectangleBorder(borderRadius: BorderRadius.circular(56)),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
@@ -221,16 +260,16 @@ class AppTheme {
       dialogTheme: DialogThemeData(
         shape:
             ContinuousRectangleBorder(borderRadius: BorderRadius.circular(48)),
-        backgroundColor: const Color(0xFF0F1822).withValues(alpha: 0.92),
+        backgroundColor: const Color(0xFF0F1822),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         shape: const ContinuousRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(56)),
         ),
-        backgroundColor: const Color(0xFF0F1822).withValues(alpha: 0.94),
+        backgroundColor: const Color(0xFF0F1822),
       ),
       listTileTheme: ListTileThemeData(
-        tileColor: Colors.black.withValues(alpha: 0.16),
+        tileColor: const Color(0xFF142632).withValues(alpha: .9),
         shape:
             ContinuousRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),

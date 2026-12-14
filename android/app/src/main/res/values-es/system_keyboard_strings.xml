@@ -30,4 +30,7 @@ Huella: %2$s</string>
     <string name="sk_preview_title">Mensaje de %1$s
 Huella: %2$s</string>
     <string name="sk_biometric_title">Desbloquear teclado Layergram</string>
+    <string name="sk_take_photo">Tomar foto para cifrar</string>
+    <string name="sk_choose_photo">Elegir foto para cifrar</string>
+    <string name="sk_finish_text">Termina primero el texto</string>
 </resources>

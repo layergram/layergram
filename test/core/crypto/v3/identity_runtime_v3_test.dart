@@ -49,6 +49,30 @@ void main() {
     );
   });
 
+  test('image session binds the live v3 handle to its storage owner', () async {
+    final backend = _RuntimeMlKemBackend();
+    final runtime = V3IdentityRuntime(
+      seedService: SeedService(),
+      backendLoader: () => backend,
+    );
+    addTearDown(runtime.close);
+    final owner = local().identityId;
+    final primary = await runtime.primaryHandle(local());
+    expect(primary.publicIdentity.identityId, isNot(owner));
+    expect(runtime.ownsPrimaryHandle(owner, primary), isTrue);
+    expect(runtime.ownsPrimaryHandle(null, primary), isFalse);
+    expect(runtime.ownsPrimaryHandle('other', primary), isFalse);
+    await runtime.activatePassphrase(
+      mnemonic: mnemonic,
+      passphrase: 'fixture',
+      displayName: 'Private',
+    );
+    expect(runtime.ownsPrimaryHandle(owner, runtime.activePassphraseHandle),
+        isFalse);
+    await runtime.close();
+    expect(runtime.ownsPrimaryHandle(owner, primary), isFalse);
+  });
+
   test('passphrase handle is isolated, replaceable and expellable', () async {
     final backend = _RuntimeMlKemBackend();
     final runtime = V3IdentityRuntime(

@@ -21,6 +21,20 @@ class _InMemorySecureStorageService extends SecureStorageService {
 }
 
 void main() {
+  test('only an existing v2 history without v3 activity qualifies', () {
+    const target = IdentityMigrationNoticeTarget(identityId: 'me', protocolVersion: 2);
+    const old = MessageRecord(id: '1', senderId: 'me', recipientId: 'peer',
+        direction: 'outgoing', timestamp: 1);
+    expect(target.hasLegacyHistory([], []), isFalse);
+    expect(target.hasLegacyHistory([old], [2]), isTrue);
+    expect(target.hasLegacyHistory([old], [2, 3]), isFalse);
+    expect(target.hasLegacyHistory([old, old.copyWith(protocolVersion: 3)], []), isFalse);
+    const other = IdentityMigrationNoticeTarget(identityId: 'other', protocolVersion: 2);
+    expect(other.hasLegacyHistory([old], []), isFalse);
+    const current = IdentityMigrationNoticeTarget(identityId: 'me', protocolVersion: 3);
+    expect(current.hasLegacyHistory([old], []), isFalse);
+  });
+
   late _InMemorySecureStorageService storage;
   late IdentityMigrationNoticeService service;
 

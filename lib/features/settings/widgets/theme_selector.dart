@@ -24,7 +24,7 @@ class ThemeSelector extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = AppStrings.t;
     final themeMode = ref.watch(themeModeProvider);
-    
+
     String themeLabel() {
       switch (themeMode) {
         case ThemeMode.light:
@@ -42,10 +42,13 @@ class ThemeSelector extends ConsumerWidget {
       leading: const Icon(Icons.palette_outlined),
       onTap: () async {
         final selected = await showModalBottomSheet<ThemeMode>(
+          isScrollControlled: true,
+          useSafeArea: true,
+          showDragHandle: true,
           context: context,
           builder: (context) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            child: ListView(
+              shrinkWrap: true,
               children: [
                 ListTile(title: Text(t(context, 'chooseTheme'))),
                 ListTile(

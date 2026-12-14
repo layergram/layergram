@@ -228,7 +228,15 @@ class EncryptedMessage {
 }
 
 class MessageRecord {
+  // Only encrypted image data is projected for established sessions. The
+  // pre-session descriptor follows the encrypted pre-FS record retention.
+  final String? imageDigest;
+  final String? imageBody;
+  final String? preFsImageManifest;
   const MessageRecord({
+    this.imageDigest,
+    this.imageBody,
+    this.preFsImageManifest,
     required this.id,
     required this.senderId,
     required this.recipientId,
@@ -294,6 +302,8 @@ class MessageRecord {
   }
 
   MessageRecord copyWith({
+    String? sealedImage,
+    String? imageBody,
     String? id,
     String? senderId,
     String? recipientId,
@@ -315,6 +325,9 @@ class MessageRecord {
     bool? backupExcluded,
   }) {
     return MessageRecord(
+      imageDigest: imageDigest,
+      imageBody: imageBody ?? this.imageBody,
+      preFsImageManifest: sealedImage ?? preFsImageManifest,
       id: id ?? this.id,
       senderId: senderId ?? this.senderId,
       recipientId: recipientId ?? this.recipientId,
@@ -339,6 +352,9 @@ class MessageRecord {
   Map<String, dynamic> toMap() {
     return {
       'id': id,
+      if (imageDigest != null) 'imageDigest': imageDigest,
+      if (imageBody != null) 'imageBody': imageBody,
+      if (preFsImageManifest != null) 'preFsImageManifest': preFsImageManifest,
       'senderId': senderId,
       'recipientId': recipientId,
       'direction': direction,
@@ -362,6 +378,9 @@ class MessageRecord {
   factory MessageRecord.fromMap(Map<dynamic, dynamic> map) {
     return MessageRecord(
       id: map['id'] as String,
+      imageDigest: map['imageDigest'] as String?,
+      imageBody: map['imageBody'] as String?,
+      preFsImageManifest: map['preFsImageManifest'] as String?,
       senderId: map['senderId'] as String,
       recipientId: map['recipientId'] as String,
       direction: map['direction'] as String,

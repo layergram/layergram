@@ -162,3 +162,14 @@ release artifacts must package the exact allowlisted native backend and pass
 the documented platform, migration, carrier, persistence, and security gates.
 Source availability, a public identity, or a successful build alone is not
 evidence that an unofficial binary used the required backend.
+
+## When the reminder appears
+
+The local key container can retain a legacy version marker after a fresh
+restore. To avoid a false migration prompt, the app checks for an active
+v2 identity with attributed v2 traffic and no v3 contacts or v3 messages
+in the current scope. An acknowledged identity or an active passphrase
+context suppresses the prompt. Missing history can suppress the prompt
+too. Users can always verify the current public identity manually.
+Image support requires a compatible client at each end, independently
+of this identity migration.

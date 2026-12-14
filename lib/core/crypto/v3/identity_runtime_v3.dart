@@ -111,6 +111,15 @@ final class V3IdentityRuntime {
     );
   }
 
+  /// The storage owner is the legacy key ID, not the hybrid v3 public ID.
+  /// Compare the live handle as well so a stale session cannot cross contexts.
+  bool ownsPrimaryHandle(String? storageOwner, V3LocalIdentityHandle handle) =>
+      !_isClosed &&
+      storageOwner != null &&
+      storageOwner == _primaryLegacyIdentityId &&
+      identical(handle, _primary) &&
+      !handle.isClosed;
+
   /// Returns the runtime-owned handle for session/handshake integration.
   /// Callers must not close it; [V3IdentityRuntime] remains the sole owner.
   Future<V3LocalIdentityHandle> primaryHandle(LocalIdentity local) =>

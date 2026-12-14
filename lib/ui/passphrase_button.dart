@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,10 +74,12 @@ class PassphraseButton extends ConsumerWidget {
     );
 
     if (result == null || result.isEmpty) return;
-    if (!context.mounted) return;
+    if (!context.mounted || ref.read(appNeedsUnlockProvider)) return;
 
     final local = await ref.read(identityManagerProvider).getLocalIdentity();
-    if (local == null) return;
+    if (local == null || !context.mounted || ref.read(appNeedsUnlockProvider)) {
+      return;
+    }
 
     await ref.read(passphraseProvider.notifier).activate(
           local.mnemonic,
@@ -131,16 +137,45 @@ class PassphraseButton extends ConsumerWidget {
   }
 }
 
-class _PassphraseDialog extends StatefulWidget {
+class _PassphraseDialog extends ConsumerStatefulWidget {
   const _PassphraseDialog();
 
   @override
-  State<_PassphraseDialog> createState() => _PassphraseDialogState();
+  ConsumerState<_PassphraseDialog> createState() => _PassphraseDialogState();
 }
 
-class _PassphraseDialogState extends State<_PassphraseDialog> {
+class _PassphraseDialogState extends ConsumerState<_PassphraseDialog> {
   late final TextEditingController _controller;
   bool _obscureText = true;
+  bool _generated = false;
+  final _confirmation = TextEditingController();
+
+  void _generate() {
+    if (_controller.text.isNotEmpty || ref.read(appNeedsUnlockProvider)) return;
+    final random = Random.secure();
+    final bytes = Uint8List(16);
+    try {
+      for (var i = 0; i < bytes.length; i++) {
+        bytes[i] = random.nextInt(256);
+      }
+      _controller.text = base64Url.encode(bytes).replaceAll('=', '');
+      setState(() => _generated = true);
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  bool get _confirmed => !_generated || _confirmation.text == _controller.text;
+
+  void _submit() {
+    final value = _controller.text.trim();
+    if (value.isEmpty || !_confirmed || ref.read(appNeedsUnlockProvider)) {
+      return;
+    }
+    _controller.clear();
+    _confirmation.clear();
+    Navigator.of(context).pop(value);
+  }
 
   @override
   void initState() {
@@ -150,6 +185,7 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
 
   @override
   void dispose() {
+    _confirmation.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -158,6 +194,16 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
   Widget build(BuildContext context) {
     final t = AppStrings.t;
     final theme = Theme.of(context);
+    ref.listen<bool>(appNeedsUnlockProvider, (_, locked) {
+      if (!locked) return;
+      _controller.clear();
+      _confirmation.clear();
+      setState(() {
+        _generated = false;
+        _obscureText = true;
+      });
+    });
+    final locked = ref.watch(appNeedsUnlockProvider);
     return AlertDialog(
       title: Text(t(context, 'passphrase')),
       content: SingleChildScrollView(
@@ -166,7 +212,21 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             TextField(
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              autofillHints: null,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              enabled: !locked,
               controller: _controller,
+              onChanged: (value) {
+                if (value.isEmpty) {
+                  _generated = false;
+                  _confirmation.clear();
+                }
+                setState(() {});
+              },
               obscureText: _obscureText,
               autofocus: true,
               decoration: InputDecoration(
@@ -183,12 +243,27 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
                   },
                 ),
               ),
-              onSubmitted: (value) {
-                if (value.trim().isNotEmpty) {
-                  Navigator.of(context).pop(value.trim());
-                }
-              },
+              onSubmitted: (_) => _submit(),
             ),
+            if (!locked && _controller.text.isEmpty)
+              TextButton.icon(
+                  onPressed: _generate,
+                  icon: const Icon(Icons.casino_outlined),
+                  label: Text(t(context, 'passphraseGenerate'))),
+            if (_generated)
+              TextField(
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                autofillHints: null,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                controller: _confirmation,
+                obscureText: true,
+                decoration: InputDecoration(labelText: t(context, 'confirm')),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _submit(),
+              ),
             const SizedBox(height: 16),
             RichText(
               text: TextSpan(
@@ -223,10 +298,7 @@ class _PassphraseDialogState extends State<_PassphraseDialog> {
           child: Text(t(context, 'cancel')),
         ),
         TextButton(
-          onPressed: () {
-            final value = _controller.text.trim();
-            if (value.isNotEmpty) Navigator.of(context).pop(value);
-          },
+          onPressed: locked || !_confirmed ? null : _submit,
           child: Text(t(context, 'passphraseActivate')),
         ),
       ],

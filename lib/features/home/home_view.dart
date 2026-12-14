@@ -23,8 +23,10 @@ import '../../core/capabilities/chat_folders_capability.dart';
 import '../../core/crypto/models.dart';
 import '../../core/providers.dart';
 import '../../l10n/app_strings.dart';
+import '../../ui/adaptive_layout.dart';
 import '../../ui/fs_maximum_setup_dialog.dart';
 import '../../ui/passphrase_button.dart';
+import '../identities/add_identity_view.dart';
 import '../identities/identities_controller.dart';
 import '../shell/app_shell_navigation.dart';
 import 'chat_view.dart';
@@ -78,7 +80,6 @@ class _HomeViewState extends ConsumerState<HomeView> {
   String? _embeddedContactId;
   RemoteIdentity? _selectedContact;
   List<RemoteIdentity> _contacts = const [];
-  Map<String, int> _lastMessageByContact = const {};
   Set<String>? _currentAllowedPeerIds;
   bool _sentToNarrow = false;
   bool _disposed = false;
@@ -166,8 +167,12 @@ class _HomeViewState extends ConsumerState<HomeView> {
   }
 
   Future<void> _startNewChat() async {
-    if (_contacts.isEmpty) return;
-    final isNarrow = MediaQuery.of(context).size.width < 980;
+    if (_contacts.isEmpty) {
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => const AddIdentityView(),
+      ));
+      return;
+    }
     final outerContext = context;
     final outerRef = ref;
     final searchCtrl = TextEditingController();
@@ -176,93 +181,104 @@ class _HomeViewState extends ConsumerState<HomeView> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (modalContext) {
-        final maxSheetHeight = MediaQuery.of(modalContext).size.height * 0.75;
+        final media = MediaQuery.of(modalContext);
+        final maxSheetHeight = media.size.height * .8;
+        final short = media.size.height - media.viewInsets.bottom < 360;
         return SafeArea(
-          child: SizedBox(
-            height: maxSheetHeight,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.chat_bubble_outline),
-                      const SizedBox(width: 8),
-                      Text(AppStrings.t(context, 'newChat'),
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                StatefulBuilder(
-                  builder: (_, setStateModal) {
-                    final query = searchCtrl.text.trim().toLowerCase();
-                    final filtered = _contacts
-                        .where((c) =>
-                            query.isEmpty ||
-                            c.displayName.toLowerCase().contains(query) ||
-                            c.fingerprint.toLowerCase().contains(query))
-                        .toList();
-                    return Expanded(
-                      child: Column(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+            child: SizedBox(
+              height: maxSheetHeight,
+              child: Column(
+                children: [
+                  if (!short)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      child: Row(
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                            child: TextField(
-                              controller: searchCtrl,
-                              autofocus: false,
-                              decoration: InputDecoration(
-                                prefixIcon: const Icon(Icons.search),
-                                hintText:
-                                    AppStrings.t(context, 'searchContact'),
-                              ),
-                              onChanged: (q) {
-                                setStateModal(() {});
-                              },
-                              onTapOutside: (_) =>
-                                  FocusScope.of(modalContext).unfocus(),
-                            ),
-                          ),
-                          const Divider(height: 1),
+                          const Icon(Icons.chat_bubble_outline),
+                          const SizedBox(width: 8),
                           Expanded(
-                            child: ListView.separated(
-                              itemCount: filtered.length,
-                              separatorBuilder: (_, __) =>
-                                  const Divider(height: 1, thickness: 0.2),
-                              itemBuilder: (_, index) {
-                                final c = filtered[index];
-                                return ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor: const Color(0xFF25D366)
-                                        .withValues(alpha: 0.18),
-                                    child: Text(c.displayName.isNotEmpty
-                                        ? c.displayName[0].toUpperCase()
-                                        : '?'),
-                                  ),
-                                  title: Text(c.displayName),
-                                  subtitle: Text(c.fingerprint),
-                                  onTap: () {
-                                    Navigator.of(modalContext).pop();
-                                    outerRef
-                                        .read(encodeRecipientProvider.notifier)
-                                        .state = c;
-                                    if (isNarrow) {
-                                      _openChat(c);
-                                    } else {
-                                      _selectContact(c);
-                                    }
-                                  },
-                                );
-                              },
-                            ),
-                          ),
+                              child: Text(AppStrings.t(context, 'newChat'),
+                                  style: Theme.of(modalContext)
+                                      .textTheme
+                                      .titleMedium)),
                         ],
                       ),
-                    );
-                  },
-                ),
-              ],
+                    ),
+                  const Divider(height: 1),
+                  StatefulBuilder(
+                    builder: (_, setStateModal) {
+                      final query = searchCtrl.text.trim().toLowerCase();
+                      final filtered = _contacts
+                          .where((c) =>
+                              query.isEmpty ||
+                              c.displayName.toLowerCase().contains(query) ||
+                              c.fingerprint.toLowerCase().contains(query))
+                          .toList();
+                      return Expanded(
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                              child: TextField(
+                                controller: searchCtrl,
+                                autofocus: false,
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(Icons.search),
+                                  hintText:
+                                      AppStrings.t(context, 'searchContact'),
+                                ),
+                                onChanged: (q) {
+                                  setStateModal(() {});
+                                },
+                                onTapOutside: (_) =>
+                                    FocusScope.of(modalContext).unfocus(),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            Expanded(
+                              child: ListView.separated(
+                                itemCount: filtered.length,
+                                separatorBuilder: (_, __) =>
+                                    const Divider(height: 1, thickness: 0.2),
+                                itemBuilder: (_, index) {
+                                  final c = filtered[index];
+                                  return ListTile(
+                                    leading: CircleAvatar(
+                                      backgroundColor: Theme.of(context)
+                                          .colorScheme
+                                          .primaryContainer,
+                                      child: Text(c.displayName.isNotEmpty
+                                          ? c.displayName.characters.first
+                                              .toUpperCase()
+                                          : '?'),
+                                    ),
+                                    title: Text(c.displayName),
+                                    subtitle: Text(c.fingerprint),
+                                    onTap: () {
+                                      Navigator.of(modalContext).pop();
+                                      outerRef
+                                          .read(
+                                              encodeRecipientProvider.notifier)
+                                          .state = c;
+                                      if (!AdaptiveLayout.split(outerContext)) {
+                                        _openChat(c);
+                                      } else {
+                                        _selectContact(c);
+                                      }
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -395,12 +411,12 @@ class _HomeViewState extends ConsumerState<HomeView> {
     _handleGlobalSearch('');
   }
 
-  Widget _buildSearchField(BuildContext context, {required bool isNarrow}) {
+  Widget _buildSearchField(BuildContext context) {
     final t = AppStrings.t;
     final decoration = InputDecoration(
       prefixIcon: const Icon(Icons.search),
       hintText: t(context, 'search'),
-      labelText: isNarrow ? null : null,
+      isDense: true,
       suffixIcon: _searchCtrl.text.isEmpty
           ? null
           : IconButton(
@@ -461,7 +477,6 @@ class _HomeViewState extends ConsumerState<HomeView> {
       }
     }
 
-    final isNarrow = MediaQuery.of(context).size.width < 980;
     final outcome = await ref.read(homeControllerProvider).decodeHiddenMessage(
           source,
           hintContactId: _selectedContact?.identityId,
@@ -487,7 +502,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
             }
           }
           ref.read(encodeRecipientProvider.notifier).state = sender;
-          if (isNarrow) {
+          if (!AdaptiveLayout.split(context)) {
             await _openChat(sender);
           } else {
             final sameChat = _selectedContact?.identityId == sender.identityId;
@@ -514,7 +529,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
           break;
         }
         ref.read(encodeRecipientProvider.notifier).state = contact;
-        if (isNarrow) {
+        if (!AdaptiveLayout.split(context)) {
           await _openChat(contact);
         } else {
           final sameChat = _selectedContact?.identityId == contact.identityId;
@@ -575,10 +590,12 @@ class _HomeViewState extends ConsumerState<HomeView> {
         ? t(context, 'home')
         : (extraFolderLabel ?? t(context, 'home'));
 
-    final screenWidth = MediaQuery.of(context).size.width;
-    final showFab = screenWidth < 980;
+    final singlePane = !AdaptiveLayout.split(context);
 
-    if (!_disposed && showFab && _selectedContact != null && !_sentToNarrow) {
+    if (!_disposed &&
+        singlePane &&
+        _selectedContact != null &&
+        !_sentToNarrow) {
       _sentToNarrow = true;
       final contact = _selectedContact!;
       // Capture composer state from embedded ChatView before it gets destroyed
@@ -590,13 +607,15 @@ class _HomeViewState extends ConsumerState<HomeView> {
         if (!mounted || _disposed) {
           return;
         }
+        if (AdaptiveLayout.split(context)) {
+          _sentToNarrow = false;
+          return;
+        }
         _openChat(contact);
       });
-    } else if (!showFab && !_sentToNarrow) {
-      // Only relevant when not awaiting a narrow pop
     }
 
-    final appBar = showFab
+    final appBar = singlePane
         ? AppBar(
             title: Text(homeTitle, overflow: TextOverflow.ellipsis),
             actions: const [PassphraseButton(), SizedBox(width: 8)],
@@ -613,430 +632,260 @@ class _HomeViewState extends ConsumerState<HomeView> {
           // Cache contacts for modal/new chat usage.
           _contacts = allContacts;
           final query = _searchCtrl.text.trim().toLowerCase();
-          final isNarrow = MediaQuery.of(context).size.width < 980;
+          final isNarrow = singlePane;
           final theme = Theme.of(context);
-          final pasteDecodeButtonStyle = FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(48),
-            backgroundColor: theme.colorScheme.primary,
-            foregroundColor: theme.colorScheme.onPrimary,
-          );
-
           final selectedContact = _selectedContact;
 
-          final contactsPane = Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
+          Widget inbox(Widget messages) {
+            return LayoutBuilder(builder: (context, bounds) {
+              final shallow = bounds.maxHeight < 300;
+              final inline =
+                  shallow && bounds.maxWidth >= 450 && bounds.maxHeight >= 80;
+              final compose = IconButton.filledTonal(
+                tooltip: t(context,
+                    allContacts.isEmpty ? 'addIdentity' : 'newMessage'),
+                onPressed: _startNewChat,
+                icon: Icon(allContacts.isEmpty
+                    ? Icons.person_add_alt_1
+                    : Icons.edit_note),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              );
+              final paste = FilledButton.icon(
+                onPressed: _decodeFromClipboard,
+                icon: const Icon(Icons.paste_outlined, size: 20),
+                label: Text(t(context, 'pasteDecode'),
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+              );
+              final search = _buildSearchField(context);
+              return Padding(
+                padding: EdgeInsets.symmetric(
+                    horizontal: shallow ? 8 : 12, vertical: shallow ? 0 : 8),
                 child: Column(
                   children: [
-                    Row(
-                      children: [
+                    if (!isNarrow && !shallow)
+                      Row(children: [
                         Expanded(
-                          child: FilledButton.icon(
-                            onPressed: _decodeFromClipboard,
-                            icon: const Icon(Icons.paste_outlined),
-                            label: Text(t(context, 'pasteDecode')),
-                            style: pasteDecodeButtonStyle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Tooltip(
-                          message: t(context, 'newMessage'),
-                          child: FilledButton(
-                            onPressed: _startNewChat,
-                            style: FilledButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              minimumSize: const Size(48, 48),
-                            ),
-                            child: const Icon(Icons.edit_note),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
+                            child: Text(homeTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleLarge)),
                         const PassphraseButton(),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    _buildSearchField(context, isNarrow: false),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: StreamBuilder<List<MessageRecord>>(
-                        stream: ref.read(messagesRepositoryProvider).watchAll(),
-                        builder: (context, messagesSnapshot) {
-                          if (isFolderLoading) {
-                            return const Center(
-                                child: CircularProgressIndicator());
-                          }
-
-                          final allMessages = messagesSnapshot.data ?? [];
-                          final effectiveTag =
-                              ref.watch(effectiveKeyTagProvider);
-                          final keyFilteredMessages = allMessages.where((m) {
-                            if (effectiveTag == null) return true;
-                            return m.keyTag == effectiveTag;
-                          });
-                          final visibleMessages = allowedPeerIds == null
-                              ? keyFilteredMessages.toList()
-                              : keyFilteredMessages.where((m) {
-                                  final peerId = m.direction == 'incoming'
-                                      ? m.senderId
-                                      : m.recipientId;
-                                  return allowedPeerIds.contains(peerId);
-                                }).toList();
-                          final messagesByPeer =
-                              <String, List<MessageRecord>>{};
-                          final lastByPeer = <String, int>{};
-                          for (final m in visibleMessages) {
-                            final peerId = m.direction == 'incoming'
-                                ? m.senderId
-                                : m.recipientId;
-                            messagesByPeer.putIfAbsent(peerId, () => []).add(m);
-
-                            final existing = lastByPeer[peerId];
-                            if (existing == null || m.timestamp > existing) {
-                              lastByPeer[peerId] = m.timestamp;
-                            }
-                          }
-                          _lastMessageByContact = lastByPeer;
-
-                          final filteredContacts = allContacts.where((c) {
-                            if (!lastByPeer.containsKey(c.identityId)) {
-                              return false;
-                            }
-                            if (allowedPeerIds != null &&
-                                !allowedPeerIds.contains(c.identityId)) {
-                              return false;
-                            }
-                            if (query.isEmpty) return true;
-                            return c.displayName
-                                    .toLowerCase()
-                                    .contains(query) ||
-                                c.fingerprint.toLowerCase().contains(query);
-                          }).toList()
-                            ..sort((a, b) {
-                              final aPinned =
-                                  pinnedByChatId.containsKey(a.identityId);
-                              final bPinned =
-                                  pinnedByChatId.containsKey(b.identityId);
-                              if (aPinned != bPinned) return aPinned ? -1 : 1;
-                              if (aPinned && bPinned) {
-                                final byPin =
-                                    (pinnedByChatId[b.identityId] ?? 0)
-                                        .compareTo(
-                                            pinnedByChatId[a.identityId] ?? 0);
-                                if (byPin != 0) {
-                                  return byPin;
-                                }
-                              }
-                              final byLast = (lastByPeer[b.identityId] ?? 0)
-                                  .compareTo(lastByPeer[a.identityId] ?? 0);
-                              if (byLast != 0) return byLast;
-                              return a.displayName
-                                  .toLowerCase()
-                                  .compareTo(b.displayName.toLowerCase());
-                            });
-
-                          final selectedContact = _selectedContact;
-                          final selectedMatchesSearch =
-                              selectedContact != null &&
-                                  (query.isEmpty ||
-                                      selectedContact.displayName
-                                          .toLowerCase()
-                                          .contains(query) ||
-                                      selectedContact.fingerprint
-                                          .toLowerCase()
-                                          .contains(query));
-                          final selectedAllowedInFolder = selectedContact !=
-                                  null &&
-                              (allowedPeerIds == null ||
-                                  allowedPeerIds
-                                      .contains(selectedContact.identityId));
-                          final shouldKeepSelectedEmptyChat = selectedContact !=
-                                  null &&
-                              !lastByPeer
-                                  .containsKey(selectedContact.identityId) &&
-                              selectedMatchesSearch &&
-                              selectedAllowedInFolder &&
-                              !filteredContacts.any((c) =>
-                                  c.identityId == selectedContact.identityId);
-                          if (shouldKeepSelectedEmptyChat) {
-                            filteredContacts.insert(0, selectedContact);
-                          }
-
-                          final isSelectedInHits = _isGlobalSearching &&
-                              _globalMessageHits.any((h) =>
-                                  h.chatId == _selectedContact?.identityId);
-
-                          // Only perform auto-selection/deselection if both streams have delivered their first event.
-                          // Otherwise, during layout transitions, the empty initial state would incorrectly unmount the active chat.
-                          final hasDataToFilter = messagesSnapshot.hasData &&
-                              contactsSnapshot.hasData;
-
-                          if (hasDataToFilter &&
-                              _selectedContact != null &&
-                              !isSelectedInHits &&
-                              !filteredContacts.any((c) =>
-                                  c.identityId ==
-                                  _selectedContact!.identityId)) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (!mounted) {
-                                return;
-                              }
-                              ref.read(encodeRecipientProvider.notifier).state =
-                                  null;
-                              setState(() => _selectedContact = null);
-                            });
-                          }
-
-                          if (hasDataToFilter &&
-                              !isNarrow &&
-                              _selectedContact == null &&
-                              filteredContacts.isNotEmpty) {
-                            final remembered =
-                                ref.read(encodeRecipientProvider);
-                            final candidate = remembered != null &&
-                                    filteredContacts.any((c) =>
-                                        c.identityId == remembered.identityId)
-                                ? remembered
-                                : filteredContacts.first;
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (!mounted) {
-                                return;
-                              }
-                              ref.read(encodeRecipientProvider.notifier).state =
-                                  candidate;
-                              _selectContact(candidate);
-                            });
-                          }
-
-                          final showGlobalSection = _globalSearchInProgress ||
-                              _globalMessageHits.isNotEmpty;
-
-                          if (filteredContacts.isEmpty) {
-                            if (showGlobalSection) {
-                              return ListView(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                children: [
-                                  _buildGlobalSearchResultsSection(
-                                      isNarrow: false),
-                                ],
-                              );
-                            }
-                            final key = allContacts.isEmpty
-                                ? 'noIdentitiesYet'
-                                : 'noMessagesYet';
-                            return Center(child: Text(t(context, key)));
-                          }
-
-                          final totalItems = filteredContacts.length +
-                              (showGlobalSection ? 1 : 0);
-
-                          return ListView.builder(
-                            itemCount: totalItems,
-                            padding: const EdgeInsets.only(bottom: 4),
-                            itemBuilder: (context, index) {
-                              if (showGlobalSection &&
-                                  index == filteredContacts.length) {
-                                return _buildGlobalSearchResultsSection(
-                                    isNarrow: false);
-                              }
-                              final c = filteredContacts[index];
-                              final isPinned =
-                                  pinnedByChatId.containsKey(c.identityId);
-                              final isSelected =
-                                  selectedContact?.identityId == c.identityId;
-                              final borderColor = isSelected
-                                  ? theme.colorScheme.primary
-                                      .withValues(alpha: 0.6)
-                                  : theme.colorScheme.outline
-                                      .withValues(alpha: 0.35);
-                              final bgColor = isSelected
-                                  ? theme.colorScheme.primary
-                                      .withValues(alpha: 0.08)
-                                  : theme.colorScheme.surfaceContainerHighest;
-                              final hidePreview =
-                                  ref.watch(hideChatPreviewProvider);
-                              final isSearching = query.isNotEmpty;
-                              final contactMessages =
-                                  messagesByPeer[c.identityId] ?? [];
-                              final hasMessages = contactMessages.isNotEmpty;
-                              final showPreview = !hidePreview || isSearching;
-                              return Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 6),
-                                child: GestureDetector(
-                                  onTap: () {
-                                    ref
-                                        .read(encodeRecipientProvider.notifier)
-                                        .state = c;
-                                    _selectContact(c);
-                                    if (isNarrow) _openChat(c);
-                                  },
-                                  onLongPressStart: (details) =>
-                                      _showChatContextMenu(context, c,
-                                          position: details.globalPosition),
-                                  onSecondaryTapDown: (details) =>
-                                      _showChatContextMenu(context, c,
-                                          position: details.globalPosition),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: bgColor,
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                          color: borderColor, width: 1),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 10),
-                                    child: Row(
-                                      children: [
-                                        CircleAvatar(
-                                          backgroundColor:
-                                              const Color(0xFF25D366)
-                                                  .withValues(alpha: 0.18),
-                                          child: Text(c.displayName.isNotEmpty
-                                              ? c.displayName[0].toUpperCase()
-                                              : '?'),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(c.displayName,
-                                                  style: theme
-                                                      .textTheme.titleMedium),
-                                              const SizedBox(height: 2),
-                                              if (hasMessages)
-                                                FutureBuilder<
-                                                    DecryptedMessagePreview?>(
-                                                  future: ref
-                                                      .read(
-                                                          homeControllerProvider)
-                                                      .getLastDecryptableMessagePreview(
-                                                          messages:
-                                                              contactMessages,
-                                                          contact: c),
-                                                  builder: (context, snap) {
-                                                    if (!snap.hasData) {
-                                                      return Text('',
-                                                          style: theme.textTheme
-                                                              .bodySmall);
-                                                    }
-
-                                                    final preview = snap.data!;
-
-                                                    // This will be called synchronously during the build pass,
-                                                    // but we defer updating the state to avoid build-phase exceptions.
-                                                    if (_lastMessageByContact[
-                                                            c.identityId] !=
-                                                        preview.timestamp) {
-                                                      WidgetsBinding.instance
-                                                          .addPostFrameCallback(
-                                                              (_) {
-                                                        if (mounted &&
-                                                            _lastMessageByContact[c
-                                                                    .identityId] !=
-                                                                preview
-                                                                    .timestamp) {
-                                                          setState(() {
-                                                            _lastMessageByContact[
-                                                                    c.identityId] =
-                                                                preview
-                                                                    .timestamp;
-                                                          });
-                                                        }
-                                                      });
-                                                    }
-
-                                                    if (showPreview) {
-                                                      return Text(preview.text,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: theme.textTheme
-                                                              .bodySmall);
-                                                    }
-
-                                                    return Text('',
-                                                        style: theme.textTheme
-                                                            .bodySmall);
-                                                  },
-                                                )
-                                              else
-                                                Text('',
-                                                    style: theme
-                                                        .textTheme.bodySmall),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.end,
-                                          children: [
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                if (isPinned)
-                                                  Icon(Icons.push_pin,
-                                                      size: 20,
-                                                      color: theme
-                                                          .colorScheme.primary),
-                                                Icon(
-                                                  c.verified
-                                                      ? Icons.verified_outlined
-                                                      : Icons.error_outline,
-                                                  color: c.verified
-                                                      ? theme
-                                                          .colorScheme.primary
-                                                      : Colors.orange,
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 4),
-                                            if ((_lastMessageByContact[
-                                                        c.identityId] ??
-                                                    0) >
-                                                0)
-                                              Text(
-                                                _formatLastMessageTime(
-                                                    context,
-                                                    _lastMessageByContact[
-                                                        c.identityId]!),
-                                                style:
-                                                    theme.textTheme.bodySmall,
-                                              ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-                    ),
+                      ]),
+                    if (!isNarrow && !shallow) const SizedBox(height: 12),
+                    if (bounds.maxHeight >= 145 || inline)
+                      Row(children: [
+                        if (inline) ...[
+                          Expanded(child: search),
+                          const SizedBox(width: 8)
+                        ],
+                        Expanded(child: paste),
+                        const SizedBox(width: 8),
+                        compose,
+                        if (!isNarrow && shallow) const PassphraseButton(),
+                      ]),
+                    if (!inline) ...[
+                      if (bounds.maxHeight >= 145) const SizedBox(height: 10),
+                      ConstrainedBox(
+                          constraints: BoxConstraints(
+                              maxHeight: math.max(0, bounds.maxHeight - 8)),
+                          child: search),
+                    ],
+                    SizedBox(height: shallow ? 4 : 12),
+                    Expanded(child: messages),
                   ],
                 ),
-              ),
-            ),
-          );
+              );
+            });
+          }
+
+          Widget contactsPane() => inbox(StreamBuilder<List<MessageRecord>>(
+                stream: ref.read(messagesRepositoryProvider).watchAll(),
+                builder: (context, messagesSnapshot) {
+                  if (isFolderLoading) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  final allMessages = messagesSnapshot.data ?? [];
+                  final effectiveTag = ref.watch(effectiveKeyTagProvider);
+                  final keyFilteredMessages = allMessages.where((m) {
+                    if (effectiveTag == null) return true;
+                    return m.keyTag == effectiveTag;
+                  });
+                  final visibleMessages = allowedPeerIds == null
+                      ? keyFilteredMessages.toList()
+                      : keyFilteredMessages.where((m) {
+                          final peerId = m.direction == 'incoming'
+                              ? m.senderId
+                              : m.recipientId;
+                          return allowedPeerIds.contains(peerId);
+                        }).toList();
+                  final messagesByPeer = <String, List<MessageRecord>>{};
+                  final lastByPeer = <String, int>{};
+                  for (final m in visibleMessages) {
+                    final peerId =
+                        m.direction == 'incoming' ? m.senderId : m.recipientId;
+                    messagesByPeer.putIfAbsent(peerId, () => []).add(m);
+
+                    final existing = lastByPeer[peerId];
+                    if (existing == null || m.timestamp > existing) {
+                      lastByPeer[peerId] = m.timestamp;
+                    }
+                  }
+
+                  final filteredContacts = allContacts.where((c) {
+                    if (!lastByPeer.containsKey(c.identityId)) {
+                      return false;
+                    }
+                    if (allowedPeerIds != null &&
+                        !allowedPeerIds.contains(c.identityId)) {
+                      return false;
+                    }
+                    if (query.isEmpty) return true;
+                    return c.displayName.toLowerCase().contains(query) ||
+                        c.fingerprint.toLowerCase().contains(query);
+                  }).toList()
+                    ..sort((a, b) {
+                      final aPinned = pinnedByChatId.containsKey(a.identityId);
+                      final bPinned = pinnedByChatId.containsKey(b.identityId);
+                      if (aPinned != bPinned) return aPinned ? -1 : 1;
+                      if (aPinned && bPinned) {
+                        final byPin = (pinnedByChatId[b.identityId] ?? 0)
+                            .compareTo(pinnedByChatId[a.identityId] ?? 0);
+                        if (byPin != 0) {
+                          return byPin;
+                        }
+                      }
+                      final byLast = (lastByPeer[b.identityId] ?? 0)
+                          .compareTo(lastByPeer[a.identityId] ?? 0);
+                      if (byLast != 0) return byLast;
+                      return a.displayName
+                          .toLowerCase()
+                          .compareTo(b.displayName.toLowerCase());
+                    });
+
+                  final selectedContact = _selectedContact;
+                  final selectedMatchesSearch = selectedContact != null &&
+                      (query.isEmpty ||
+                          selectedContact.displayName
+                              .toLowerCase()
+                              .contains(query) ||
+                          selectedContact.fingerprint
+                              .toLowerCase()
+                              .contains(query));
+                  final selectedAllowedInFolder = selectedContact != null &&
+                      (allowedPeerIds == null ||
+                          allowedPeerIds.contains(selectedContact.identityId));
+                  final shouldKeepSelectedEmptyChat = selectedContact != null &&
+                      !lastByPeer.containsKey(selectedContact.identityId) &&
+                      selectedMatchesSearch &&
+                      selectedAllowedInFolder &&
+                      !filteredContacts.any(
+                          (c) => c.identityId == selectedContact.identityId);
+                  if (shouldKeepSelectedEmptyChat) {
+                    filteredContacts.insert(0, selectedContact);
+                  }
+
+                  final isSelectedInHits = _isGlobalSearching &&
+                      _globalMessageHits
+                          .any((h) => h.chatId == _selectedContact?.identityId);
+
+                  // Only perform auto-selection/deselection if both streams have delivered their first event.
+                  // Otherwise, during layout transitions, the empty initial state would incorrectly unmount the active chat.
+                  final hasDataToFilter =
+                      messagesSnapshot.hasData && contactsSnapshot.hasData;
+
+                  if (hasDataToFilter &&
+                      _selectedContact != null &&
+                      !isSelectedInHits &&
+                      !filteredContacts.any((c) =>
+                          c.identityId == _selectedContact!.identityId)) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) {
+                        return;
+                      }
+                      ref.read(encodeRecipientProvider.notifier).state = null;
+                      setState(() => _selectedContact = null);
+                    });
+                  }
+
+                  if (hasDataToFilter &&
+                      !isNarrow &&
+                      _selectedContact == null &&
+                      filteredContacts.isNotEmpty) {
+                    final remembered = ref.read(encodeRecipientProvider);
+                    final candidate = remembered != null &&
+                            filteredContacts.any(
+                                (c) => c.identityId == remembered.identityId)
+                        ? remembered
+                        : filteredContacts.first;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted) {
+                        return;
+                      }
+                      ref.read(encodeRecipientProvider.notifier).state =
+                          candidate;
+                      _selectContact(candidate);
+                    });
+                  }
+
+                  final showGlobalSection =
+                      _globalSearchInProgress || _globalMessageHits.isNotEmpty;
+
+                  if (filteredContacts.isEmpty) {
+                    if (showGlobalSection) {
+                      return ListView(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        children: [
+                          _buildGlobalSearchResultsSection(isNarrow: false),
+                        ],
+                      );
+                    }
+                    return const SizedBox.shrink();
+                  }
+
+                  final totalItems =
+                      filteredContacts.length + (showGlobalSection ? 1 : 0);
+
+                  return ListView.builder(
+                    itemCount: totalItems,
+                    padding: const EdgeInsets.only(bottom: 4),
+                    itemBuilder: (context, index) {
+                      if (showGlobalSection &&
+                          index == filteredContacts.length) {
+                        return _buildGlobalSearchResultsSection(
+                            isNarrow: false);
+                      }
+                      final c = filteredContacts[index];
+                      final isPinned = pinnedByChatId.containsKey(c.identityId);
+                      final isSelected =
+                          selectedContact?.identityId == c.identityId;
+                      return _conversation(
+                        contact: c,
+                        peerId: c.identityId,
+                        messages: messagesByPeer[c.identityId] ?? [],
+                        timestamp: lastByPeer[c.identityId],
+                        pinned: isPinned,
+                        selected: isSelected,
+                        onTap: () {
+                          ref.read(encodeRecipientProvider.notifier).state = c;
+                          _selectContact(c);
+                        },
+                      );
+                    },
+                  );
+                },
+              ));
 
           Widget buildChatPane() {
             if (selectedContact == null) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 12, 12),
-                child: Card(
-                  color: Colors.transparent,
-                  surfaceTintColor: Colors.transparent,
-                  shadowColor: Colors.transparent,
-                  elevation: 0,
-                  child: Center(child: Text(t(context, 'noIdentitiesYet'))),
-                ),
-              );
+              return _emptyInbox(context, query);
             }
             // Check provider for handoff data from narrow ChatView (survives State recreation)
             final providerPending = ref.read(pendingComposerStateProvider);
@@ -1102,266 +951,120 @@ class _HomeViewState extends ConsumerState<HomeView> {
           }
 
           if (isNarrow) {
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: _decodeFromClipboard,
-                              icon: const Icon(Icons.paste_outlined),
-                              label: Text(t(context, 'pasteDecode')),
-                              style: pasteDecodeButtonStyle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Tooltip(
-                            message: t(context, 'newMessage'),
-                            child: FilledButton(
-                              onPressed: _startNewChat,
-                              style: FilledButton.styleFrom(
-                                padding: EdgeInsets.zero,
-                                minimumSize: const Size(48, 48),
-                              ),
-                              child: const Icon(Icons.edit_note),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      _buildSearchField(context, isNarrow: true),
-                      const SizedBox(height: 10),
-                      Expanded(
-                        child: StreamBuilder<List<MessageRecord>>(
-                          stream:
-                              ref.read(messagesRepositoryProvider).watchAll(),
-                          builder: (context, messagesSnapshot) {
-                            if (isFolderLoading) {
-                              return const Center(
-                                  child: CircularProgressIndicator());
-                            }
+            return inbox(StreamBuilder<List<MessageRecord>>(
+              stream: ref.read(messagesRepositoryProvider).watchAll(),
+              builder: (context, messagesSnapshot) {
+                if (isFolderLoading) {
+                  return const Center(child: CircularProgressIndicator());
+                }
 
-                            final allMessages = messagesSnapshot.data ?? [];
-                            final effectiveTagN =
-                                ref.watch(effectiveKeyTagProvider);
-                            final keyFilteredMessagesN = allMessages.where((m) {
-                              if (effectiveTagN == null) return true;
-                              return m.keyTag == effectiveTagN;
-                            });
-                            final visibleMessages = allowedPeerIds == null
-                                ? keyFilteredMessagesN.toList()
-                                : keyFilteredMessagesN.where((m) {
-                                    final peerId = _peerIdOf(m);
-                                    return allowedPeerIds.contains(peerId);
-                                  }).toList();
-                            final messagesByPeerN =
-                                <String, List<MessageRecord>>{};
-                            final lastByPeerTs = <String, int>{};
-                            for (final m in visibleMessages) {
-                              final peerId = _peerIdOf(m);
-                              messagesByPeerN
-                                  .putIfAbsent(peerId, () => [])
-                                  .add(m);
-                              final existing = lastByPeerTs[peerId];
-                              if (existing == null || m.timestamp > existing) {
-                                lastByPeerTs[peerId] = m.timestamp;
-                              }
-                            }
-                            _lastMessageByContact = lastByPeerTs;
-                            final query = _searchCtrl.text.trim().toLowerCase();
+                final allMessages = messagesSnapshot.data ?? [];
+                final effectiveTagN = ref.watch(effectiveKeyTagProvider);
+                final keyFilteredMessagesN = allMessages.where((m) {
+                  if (effectiveTagN == null) return true;
+                  return m.keyTag == effectiveTagN;
+                });
+                final visibleMessages = allowedPeerIds == null
+                    ? keyFilteredMessagesN.toList()
+                    : keyFilteredMessagesN.where((m) {
+                        final peerId = _peerIdOf(m);
+                        return allowedPeerIds.contains(peerId);
+                      }).toList();
+                final messagesByPeerN = <String, List<MessageRecord>>{};
+                final lastByPeerTs = <String, int>{};
+                for (final m in visibleMessages) {
+                  final peerId = _peerIdOf(m);
+                  messagesByPeerN.putIfAbsent(peerId, () => []).add(m);
+                  final existing = lastByPeerTs[peerId];
+                  if (existing == null || m.timestamp > existing) {
+                    lastByPeerTs[peerId] = m.timestamp;
+                  }
+                }
+                final query = _searchCtrl.text.trim().toLowerCase();
 
-                            final peerIds = lastByPeerTs.keys.toList()
-                              ..sort((a, b) {
-                                final aPinned = pinnedByChatId.containsKey(a);
-                                final bPinned = pinnedByChatId.containsKey(b);
-                                if (aPinned != bPinned) {
-                                  return aPinned ? -1 : 1;
-                                }
-                                if (aPinned && bPinned) {
-                                  final aPin = pinnedByChatId[a] ?? 0;
-                                  final bPin = pinnedByChatId[b] ?? 0;
-                                  final byPin = bPin.compareTo(aPin);
-                                  if (byPin != 0) {
-                                    return byPin;
-                                  }
-                                }
-                                return (lastByPeerTs[b] ?? 0)
-                                    .compareTo(lastByPeerTs[a] ?? 0);
-                              });
+                final peerIds = lastByPeerTs.keys.toList()
+                  ..sort((a, b) {
+                    final aPinned = pinnedByChatId.containsKey(a);
+                    final bPinned = pinnedByChatId.containsKey(b);
+                    if (aPinned != bPinned) {
+                      return aPinned ? -1 : 1;
+                    }
+                    if (aPinned && bPinned) {
+                      final aPin = pinnedByChatId[a] ?? 0;
+                      final bPin = pinnedByChatId[b] ?? 0;
+                      final byPin = bPin.compareTo(aPin);
+                      if (byPin != 0) {
+                        return byPin;
+                      }
+                    }
+                    return (lastByPeerTs[b] ?? 0)
+                        .compareTo(lastByPeerTs[a] ?? 0);
+                  });
 
-                            final filtered = peerIds.where((peerId) {
-                              if (allowedPeerIds != null &&
-                                  !allowedPeerIds.contains(peerId)) {
-                                return false;
-                              }
-                              final contact = allContacts
-                                  .cast<RemoteIdentity?>()
-                                  .firstWhere(
-                                    (c) => c?.identityId == peerId,
-                                    orElse: () => null,
-                                  );
-                              final name = contact?.displayName.toLowerCase() ??
-                                  peerId.toLowerCase();
-                              return query.isEmpty || name.contains(query);
-                            }).toList();
+                final filtered = peerIds.where((peerId) {
+                  if (allowedPeerIds != null &&
+                      !allowedPeerIds.contains(peerId)) {
+                    return false;
+                  }
+                  final contact =
+                      allContacts.cast<RemoteIdentity?>().firstWhere(
+                            (c) => c?.identityId == peerId,
+                            orElse: () => null,
+                          );
+                  final name = contact?.displayName.toLowerCase() ??
+                      peerId.toLowerCase();
+                  return query.isEmpty ||
+                      name.contains(query) ||
+                      (contact?.fingerprint.toLowerCase().contains(query) ??
+                          false);
+                }).toList();
 
-                            final showGlobalSection = _globalSearchInProgress ||
-                                _globalMessageHits.isNotEmpty;
+                final showGlobalSection =
+                    _globalSearchInProgress || _globalMessageHits.isNotEmpty;
 
-                            if (filtered.isEmpty) {
-                              if (showGlobalSection) {
-                                return ListView(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  children: [
-                                    _buildGlobalSearchResultsSection(
-                                        isNarrow: true),
-                                  ],
-                                );
-                              }
-                              return Center(
-                                  child: Text(t(context, 'noMessagesYet')));
-                            }
+                if (filtered.isEmpty) {
+                  if (showGlobalSection) {
+                    return ListView(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      children: [
+                        _buildGlobalSearchResultsSection(isNarrow: true),
+                      ],
+                    );
+                  }
+                  return _emptyInbox(context, query);
+                }
 
-                            final totalItems =
-                                filtered.length + (showGlobalSection ? 1 : 0);
+                final totalItems =
+                    filtered.length + (showGlobalSection ? 1 : 0);
 
-                            return ListView.builder(
-                              itemCount: totalItems,
-                              padding: const EdgeInsets.only(bottom: 4),
-                              itemBuilder: (context, index) {
-                                if (showGlobalSection &&
-                                    index == filtered.length) {
-                                  return _buildGlobalSearchResultsSection(
-                                      isNarrow: true);
-                                }
-                                final peerId = filtered[index];
-                                final isPinned =
-                                    pinnedByChatId.containsKey(peerId);
-                                final contactMessages =
-                                    messagesByPeerN[peerId] ?? [];
-                                final contact = allContacts
-                                    .cast<RemoteIdentity?>()
-                                    .firstWhere(
-                                      (c) => c?.identityId == peerId,
-                                      orElse: () => null,
-                                    );
-                                final hidePreviewNarrow =
-                                    ref.watch(hideChatPreviewProvider);
-                                final isSearchingNarrow = query.isNotEmpty;
-                                final showPreviewNarrow =
-                                    !hidePreviewNarrow || isSearchingNarrow;
-
-                                return GestureDetector(
-                                  onTap: contact == null
-                                      ? null
-                                      : () {
-                                          _openChat(contact);
-                                        },
-                                  onLongPressStart: (details) => contact != null
-                                      ? _showChatContextMenu(context, contact,
-                                          position: details.globalPosition)
-                                      : null,
-                                  onSecondaryTapDown: (details) => contact !=
-                                          null
-                                      ? _showChatContextMenu(context, contact,
-                                          position: details.globalPosition)
-                                      : null,
-                                  child: (contact != null &&
-                                          contactMessages.isNotEmpty)
-                                      ? FutureBuilder<DecryptedMessagePreview?>(
-                                          future: ref
-                                              .read(homeControllerProvider)
-                                              .getLastDecryptableMessagePreview(
-                                                  messages: contactMessages,
-                                                  contact: contact),
-                                          builder: (context, snap) {
-                                            final preview = snap.data;
-                                            return ListTile(
-                                              title: Text(contact.displayName),
-                                              subtitle: (showPreviewNarrow &&
-                                                      preview != null)
-                                                  ? Text(
-                                                      preview.text,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    )
-                                                  : const Text(''),
-                                              trailing: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  if (isPinned)
-                                                    Icon(
-                                                      Icons.push_pin,
-                                                      size: 20,
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .primary,
-                                                    ),
-                                                  const SizedBox(width: 4),
-                                                  if (preview != null)
-                                                    Text(
-                                                      _formatLastMessageTime(
-                                                          context,
-                                                          preview.timestamp),
-                                                    )
-                                                  else if ((lastByPeerTs[
-                                                              peerId] ??
-                                                          0) >
-                                                      0)
-                                                    Text(
-                                                      _formatLastMessageTime(
-                                                          context,
-                                                          lastByPeerTs[
-                                                              peerId]!),
-                                                    ),
-                                                ],
-                                              ),
-                                            );
-                                          },
-                                        )
-                                      : ListTile(
-                                          title: Text(
-                                              contact?.displayName ?? peerId),
-                                          subtitle: const Text(''),
-                                          trailing: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              if (isPinned)
-                                                Icon(
-                                                  Icons.push_pin,
-                                                  size: 20,
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                                ),
-                                              const SizedBox(width: 4),
-                                              if ((lastByPeerTs[peerId] ?? 0) >
-                                                  0)
-                                                Text(
-                                                  _formatLastMessageTime(
-                                                      context,
-                                                      lastByPeerTs[peerId]!),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                );
-                              },
+                return ListView.builder(
+                  itemCount: totalItems,
+                  padding: const EdgeInsets.only(bottom: 4),
+                  itemBuilder: (context, index) {
+                    if (showGlobalSection && index == filtered.length) {
+                      return _buildGlobalSearchResultsSection(isNarrow: true);
+                    }
+                    final peerId = filtered[index];
+                    final isPinned = pinnedByChatId.containsKey(peerId);
+                    final contactMessages = messagesByPeerN[peerId] ?? [];
+                    final contact =
+                        allContacts.cast<RemoteIdentity?>().firstWhere(
+                              (c) => c?.identityId == peerId,
+                              orElse: () => null,
                             );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
+                    return _conversation(
+                      contact: contact,
+                      peerId: peerId,
+                      messages: contactMessages,
+                      timestamp: lastByPeerTs[peerId],
+                      pinned: isPinned,
+                      selected: false,
+                      onTap: contact == null ? null : () => _openChat(contact),
+                    );
+                  },
+                );
+              },
+            ));
           }
 
           return SafeArea(
@@ -1370,12 +1073,181 @@ class _HomeViewState extends ConsumerState<HomeView> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: 320, child: contactsPane),
+                SizedBox(
+                    width: AdaptiveLayout.listWidth(context),
+                    child: contactsPane()),
+                const VerticalDivider(width: 1),
                 Expanded(child: buildChatPane()),
               ],
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _emptyInbox(BuildContext context, String query) {
+    final theme = Theme.of(context);
+    final searching = query.isNotEmpty;
+    final add = _contacts.isEmpty;
+    final icon = searching
+        ? Icons.search_off
+        : add
+            ? Icons.person_add_alt_1
+            : Icons.forum_outlined;
+    final label = searching
+        ? 'noResults'
+        : add
+            ? 'noIdentitiesYet'
+            : 'noMessagesYet';
+    return LayoutBuilder(builder: (context, bounds) {
+      return Center(
+          child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (bounds.maxHeight >= 200) ...[
+            CircleAvatar(
+                radius: 36,
+                backgroundColor: theme.colorScheme.primaryContainer,
+                child: Icon(icon,
+                    size: 32, color: theme.colorScheme.onPrimaryContainer)),
+            const SizedBox(height: 16),
+          ],
+          Text(AppStrings.t(context, label),
+              style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
+          if (bounds.maxHeight >= 100)
+            TextButton(
+              onPressed: searching ? _clearSearch : _startNewChat,
+              child: Text(AppStrings.t(
+                  context,
+                  searching
+                      ? 'clear'
+                      : add
+                          ? 'addIdentity'
+                          : 'newMessage')),
+            ),
+        ]),
+      ));
+    });
+  }
+
+  Widget _conversation({
+    required RemoteIdentity? contact,
+    required String peerId,
+    required List<MessageRecord> messages,
+    required int? timestamp,
+    required bool pinned,
+    required bool selected,
+    required VoidCallback? onTap,
+  }) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final name = contact?.displayName ?? peerId;
+    final showPreview = !ref.watch(hideChatPreviewProvider) ||
+        _searchCtrl.text.trim().isNotEmpty;
+    return Padding(
+      key: ValueKey(peerId),
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: GestureDetector(
+        onLongPressStart: contact == null
+            ? null
+            : (details) => _showChatContextMenu(context, contact,
+                position: details.globalPosition),
+        onSecondaryTapDown: contact == null
+            ? null
+            : (details) => _showChatContextMenu(context, contact,
+                position: details.globalPosition),
+        child: Material(
+          color: selected
+              ? colors.secondaryContainer
+              : theme.cardTheme.color ?? colors.surface,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: selected
+                  ? BorderSide(color: colors.primary)
+                  : BorderSide.none),
+          clipBehavior: Clip.antiAlias,
+          child: Semantics(
+              selected: selected,
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  child: Row(children: [
+                    CircleAvatar(
+                        backgroundColor: colors.primaryContainer,
+                        foregroundColor: colors.onPrimaryContainer,
+                        child: Text(name.isEmpty
+                            ? '?'
+                            : name.characters.first.toUpperCase())),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: FutureBuilder<DecryptedMessagePreview?>(
+                      future:
+                          contact == null || messages.isEmpty || !showPreview
+                              ? null
+                              : ref
+                                  .read(homeControllerProvider)
+                                  .getLastDecryptableMessagePreview(
+                                      messages: messages, contact: contact),
+                      builder: (context, snap) {
+                        final preview = showPreview ? snap.data : null;
+                        final time = preview?.timestamp ?? timestamp ?? 0;
+                        return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(children: [
+                                Expanded(
+                                    child: Text(name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleMedium)),
+                                if (pinned)
+                                  Icon(Icons.push_pin,
+                                      size: 16, color: colors.primary),
+                                if (contact != null)
+                                  Icon(
+                                      contact.verified
+                                          ? Icons.verified_outlined
+                                          : Icons.error_outline,
+                                      size: 18,
+                                      color: contact.verified
+                                          ? colors.primary
+                                          : colors.tertiary),
+                              ]),
+                              if (preview != null || time > 0) ...[
+                                const SizedBox(height: 3),
+                                Row(children: [
+                                  if (preview != null)
+                                    Expanded(
+                                        flex: 2,
+                                        child: Text(preview.text,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                                    color: colors
+                                                        .onSurfaceVariant))),
+                                  if (time > 0)
+                                    Flexible(
+                                        child: Text(
+                                            _formatLastMessageTime(
+                                                context, time),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                    color: colors
+                                                        .onSurfaceVariant))),
+                                ]),
+                              ],
+                            ]);
+                      },
+                    )),
+                  ]),
+                ),
+              )),
+        ),
       ),
     );
   }
@@ -1449,7 +1321,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
       setState(() {
         _sentToNarrow = false;
       });
-      final isNowWide = MediaQuery.of(context).size.width >= 980;
+      final isNowWide = AdaptiveLayout.split(context);
       if (!isNowWide) {
         setState(() {
           _selectedContact = null;
@@ -1558,7 +1430,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
     if (query.isEmpty) {
       return;
     }
-    final isNarrow = MediaQuery.of(context).size.width < 980;
+    final isNarrow = !AdaptiveLayout.split(context);
 
     if (isNarrow) {
       await _openChat(

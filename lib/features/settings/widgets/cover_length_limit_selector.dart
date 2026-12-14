@@ -41,10 +41,13 @@ class CoverLengthLimitSelector extends ConsumerWidget {
       subtitle: Text(limitLabel(selectedLimit)),
       onTap: () async {
         final selected = await showModalBottomSheet<(bool, int?)?>(
+          isScrollControlled: true,
+          useSafeArea: true,
+          showDragHandle: true,
           context: context,
           builder: (context) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            child: ListView(
+              shrinkWrap: true,
               children: [
                 ListTile(title: Text(t(context, 'coverLengthLimit'))),
                 ...CoverMessageLengthLimitService.supportedLimits.map(

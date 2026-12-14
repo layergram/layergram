@@ -41,12 +41,14 @@ class _PinPromptDialogState extends ConsumerState<PinPromptDialog> {
   @override
   Widget build(BuildContext context) {
     final t = AppStrings.t;
-    
+
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).pop(),
       },
       child: AlertDialog(
+        scrollable: true,
         title: Text(t(context, 'enterPin')),
         content: Column(
           mainAxisSize: MainAxisSize.min,

@@ -62,4 +62,7 @@
     <string name="sk_fs_recovery">Forward secrecy needs attention</string>
     <string name="sk_fs_unknown">Forward secrecy status unavailable</string>
     <string name="sk_biometric_title">Unlock Layergram keyboard</string>
+    <string name="sk_take_photo">Take encrypted photo</string>
+    <string name="sk_choose_photo">Choose photo to encrypt</string>
+    <string name="sk_finish_text">Finish your text first</string>
 </resources>

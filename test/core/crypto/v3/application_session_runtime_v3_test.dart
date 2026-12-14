@@ -2,8 +2,18 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:image/image.dart' as img;
+import 'package:layergram/core/images/image_carrier.dart';
+import 'package:layergram/core/images/image_attachment.dart';
+import 'package:layergram/core/images/full_image.dart';
+import 'package:layergram/core/images/image_format.dart';
+import 'package:layergram/core/crypto/v3/ml_kem_768_ffi.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:layergram/core/crypto/v3/identity_runtime_v3.dart';
+import 'package:layergram/core/providers.dart';
+import 'package:layergram/features/home/home_controller.dart';
 import 'package:hive/hive.dart';
 import 'package:layergram/core/crypto/fs_security_mode.dart';
 import 'package:layergram/core/crypto/seed_service.dart';
@@ -19,6 +29,7 @@ import 'package:layergram/core/crypto/v3/lmf_v3_persistence.dart';
 import 'package:layergram/core/crypto/v3/local_identity_v3.dart';
 import 'package:layergram/core/crypto/v3/ml_kem_768.dart';
 import 'package:layergram/core/crypto/v3/sparse_pq_ratchet_v3.dart';
+import 'package:layergram/core/crypto/v3/scka_candidate_ffi.dart';
 import 'package:layergram/core/storage/aux_record_repository.dart';
 import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/messages_repository.dart';
@@ -49,11 +60,15 @@ void main() {
     await temporaryDirectory.delete(recursive: true);
   });
 
+  late V3LocalIdentityFactory factory;
   setUp(() async {
     await box.clear();
-    final factory = V3LocalIdentityFactory(
+    final native = Platform.environment['LG_IMAGE_TEST_MLKEM'];
+    factory = V3LocalIdentityFactory(
       seedService: SeedService(),
-      mlKem768Backend: _HandshakeMlKemBackend(),
+      mlKem768Backend: native == null
+          ? _HandshakeMlKemBackend()
+          : MlKem768FfiBackend.open(libraryPath: native),
     );
     alice = await factory.restorePrimary(mnemonic: aliceMnemonic);
     bob = await factory.restorePrimary(mnemonic: bobMnemonic);
@@ -271,6 +286,15 @@ void main() {
       expect(stored, hasLength(1));
       expect(await bobBridge.loadPlaintext(stored.single.id),
           'La risposta deve apparire nella chat');
+      await bobRuntime.clearProjectedHistory(
+          messagesRepository: bobMessages,
+          lease: await bobMessages.acquireContextLease(),
+          keyTag: 'bob-primary');
+      expect(await bobMessages.getAllMessages(), isEmpty);
+      await bobRuntime.reconcileMessageRepository(
+          messagesRepository: bobMessages, keyTag: 'bob-primary');
+      expect(await bobMessages.getAllMessages(), isEmpty);
+      expect(await bobBridge.loadPlaintext(stored.single.id), isNull);
     } finally {
       aliceMessages.dispose();
       bobMessages.dispose();
@@ -279,17 +303,461 @@ void main() {
     }
   });
 
-  test('maximum confirmation uses the policy revision after device pin',
+  V3SckaBackend imageBackend() {
+    final library = Platform.environment['LAYERGRAM_SCKA_CANDIDATE_LIBRARY'];
+    return library == null
+        ? _InitialSckaBackend()
+        : V3SckaCandidateFfiBackend.open(libraryPath: library);
+  }
+
+  test('chat prepares a first image only for the current storage owner',
       () async {
+    final native = Platform.environment['LG_IMAGE_TEST_MLKEM'];
+    final identities = V3IdentityRuntime(
+      seedService: SeedService(),
+      backendLoader: () => native == null
+          ? _HandshakeMlKemBackend()
+          : MlKem768FfiBackend.open(libraryPath: native),
+    );
+    addTearDown(identities.close);
+    final local = LocalIdentity(
+      identityId: 'legacy-storage-owner',
+      publicKeyBase64: 'legacy-public-key',
+      fingerprint: 'legacy-fingerprint',
+      displayName: 'Alice',
+      mnemonic: aliceMnemonic,
+    );
+    final handle = await identities.primaryHandle(local);
+    expect(handle.publicIdentity.identityId, isNot(local.identityId));
+    final runtime = await V3ApplicationSessionRuntime.open(
+      localIdentity: handle,
+      scopeToken: aliceScope,
+      sckaBackend: imageBackend(),
+    );
+    addTearDown(runtime.close);
+    final messages = MessagesRepository();
+    addTearDown(messages.dispose);
+    await messages.setActiveContext(
+        scopeToken: aliceScope, storageKey: SecretKey(_testBytes(32, 0x92)));
+    final container = ProviderContainer(overrides: [
+      activeIdentityIdProvider.overrideWith((_) => local.identityId),
+      effectiveKeyTagProvider.overrideWithValue('alice-primary'),
+      v3IdentityRuntimeProvider.overrideWithValue(identities),
+      v3ApplicationSessionRuntimeProvider.overrideWith((_) async => runtime),
+      messagesRepositoryProvider.overrideWithValue(messages),
+    ]);
+    addTearDown(container.dispose);
+    final controller = container.read(homeControllerProvider);
+    final contact =
+        V3IdentityAdapter.toRemoteIdentity(bob.publicIdentity, verified: true);
+    final image =
+        ImagePayload.prepare(img.encodePng(img.Image(width: 128, height: 96)));
+    Future<V3ChatOutboundExport> send() => controller.prepareProtocolV3Outbound(
+        recipient: contact, carrierMode: V3ChatCarrierMode.text, text: image);
+    final status = await controller.protocolV3SecurityStatus(contact);
+    expect(status!.activeSessionCount, 0);
+    expect((await send()).carriesPreFs, isTrue);
+    container.read(activeIdentityIdProvider.notifier).state = 'other-owner';
+    await expectLater(send(), throwsStateError);
+  });
+
+  Future<void> checkAttachment(
+      V3ApplicationChatBridge sender,
+      V3ApplicationChatBridge receiver,
+      RemoteIdentity contact,
+      V3HandshakeMode mode,
+      Future<V3ChatInboundResult> Function(String) receive,
+      MessagesRepository repository,
+      V3ApplicationSessionRuntime runtime) async {
+    final secret = img.encodePng(img.Image(width: 710, height: 980));
+    final encrypted = await ImageAttachment.seal(secret);
+    final export = await sender.prepareOutbound(
+        contact: contact,
+        mode: mode,
+        carrierMode: V3ChatCarrierMode.text,
+        text: encrypted.manifest,
+        deleteAfterRead: true,
+        eligibilityPolicy: sender.eligibilityForContact(contact));
+    final id =
+        'v3m:${export.messageExport?.logicalMessageId ?? export.preFsMetadata!.messageId}';
+    expect(await sender.loadPlaintext(id), ImageManifest.label);
+    expect(
+        await sender.storeImageBody(encrypted.body,
+            contactId: contact.identityId, outgoing: true, recordId: id),
+        isTrue);
+    final body = await sender.openImageBody(id, forRetry: true);
+    expect(body, encrypted.body);
+    final pending = await sender.pendingExportsForContact(
+        contact: contact,
+        carrierMode: V3ChatCarrierMode.text,
+        imagesOnly: true);
+    final png = FullImage.render((
+      sealed: pending.single.bundledText,
+      body: body!,
+      source: File('assets/covers/Mountain_Lake_Sunset.jpg').readAsBytesSync()
+    ));
+    final grid = FullImage.render(
+        (sealed: pending.single.bundledText, body: body, source: null));
+    final decoded = FullImage.read(grid);
+    final covered = FullImage.read(png);
+    expect(decoded.sealed, covered.sealed);
+    expect(decoded.body, covered.body);
+    final result = await receive(decoded.sealed);
+    expect(result.status, V3ChatInboundStatus.delivered);
+    expect(result.payload!.text, ImageManifest.label);
+    expect('v3m:${result.payload!.stableMessageId}', id);
+    final corrupt = Uint8List.fromList(body)..[23] ^= 1;
+    expect(
+        await receiver.storeImageBody(corrupt,
+            contactId: sender.localIdentityId, outgoing: false, recordId: id),
+        isFalse);
+    expect(
+        await receiver.storeImageBody(decoded.body!,
+            contactId: sender.localIdentityId, outgoing: false, recordId: id),
+        isTrue);
+    expect(await receiver.openImageBody(id), secret);
+    expect(await receiver.openImageBody(id, forRetry: true), isNull);
+    expect((await receive(covered.sealed)).payload, isNull);
+    expect(
+        await receiver.storeImageBody(body,
+            contactId: sender.localIdentityId, outgoing: false, recordId: null),
+        isFalse);
+    final snapshot =
+        (await repository.getAllMessages()).singleWhere((m) => m.id == id);
+    expect(snapshot.toMap().toString().contains(encrypted.manifest), isFalse);
+    final guarded = V3ApplicationChatBridge(
+        runtime: runtime,
+        messagesRepository: repository,
+        repositoryContextLease: await repository.acquireContextLease(),
+        keyTag: 'bob-primary');
+    expect(await guarded.openImageBody(id), secret);
+    await repository.setActiveContext(
+        scopeToken: aliceScope, storageKey: SecretKey(_testBytes(32, 0x92)));
+    await expectLater(guarded.openImageBody(id), throwsStateError);
+    expect(await receiver.openImageBody(id), isNull);
+    await repository.setActiveContext(
+        scopeToken: bobScope, storageKey: SecretKey(_testBytes(32, 0x38)));
+    expect(await receiver.openImageBody(id), isNull);
+    await repository.setActiveContext(
+        scopeToken: bobScope, storageKey: SecretKey(_testBytes(32, 0x92)));
+    await expectLater(guarded.openImageBody(id), throwsStateError);
+    expect(await receiver.openImageBody(id), secret);
+    await runtime.markProjectedMessageRead(
+        messagesRepository: repository,
+        messageRecordId: id,
+        keyTag: 'bob-primary');
+    expect(await receiver.openImageBody(id), isNull);
+    await sender.markExported(export);
+  }
+
+  // Each character describes one user send. No automatic replies are exported.
+  // T = direct text, C = compact image, F = full resolution image.
+  for (final pattern in ['T', 'C', 'F', 'TC', 'CT', 'TCFT', 'CFTT']) {
+    for (final burst in [0, 5]) {
+      test('organic FS sequence $pattern initial burst $burst', () async {
+        final aliceRuntime = await V3ApplicationSessionRuntime.open(
+          localIdentity: alice,
+          scopeToken: aliceScope,
+          sckaBackend: imageBackend(),
+        );
+        final bobRuntime = await V3ApplicationSessionRuntime.open(
+          localIdentity: bob,
+          scopeToken: bobScope,
+          sckaBackend: imageBackend(),
+        );
+        final aliceMessages = MessagesRepository();
+        final bobMessages = MessagesRepository();
+        await aliceMessages.setActiveContext(
+          scopeToken: aliceScope,
+          storageKey: SecretKey(_testBytes(32, 0x82)),
+        );
+        await bobMessages.setActiveContext(
+          scopeToken: bobScope,
+          storageKey: SecretKey(_testBytes(32, 0x92)),
+        );
+        final aliceBridge = V3ApplicationChatBridge(
+          runtime: aliceRuntime,
+          messagesRepository: aliceMessages,
+          keyTag: 'alice-primary',
+        );
+        final bobBridge = V3ApplicationChatBridge(
+          runtime: bobRuntime,
+          messagesRepository: bobMessages,
+          keyTag: 'bob-primary',
+        );
+        final aliceContact = V3IdentityAdapter.toRemoteIdentity(
+          alice.publicIdentity,
+          verified: true,
+        );
+        final bobContact = V3IdentityAdapter.toRemoteIdentity(
+          bob.publicIdentity,
+          verified: true,
+        );
+
+        final pixels = img.encodePng(img.Image(width: 128, height: 96));
+        final compact = ImagePayload.prepare(pixels);
+        int? firstA, firstB, firstProtected;
+        final protectedSenders = <String>{};
+        try {
+          await aliceBridge.ensureContactPolicy(
+              bobContact, V3HandshakeMode.normal);
+          await bobBridge.ensureContactPolicy(
+              aliceContact, V3HandshakeMode.normal);
+          for (int i = 0; i < burst + 20; i++) {
+            final fromA =
+                i < burst || (burst == 0 ? i.isEven : (i - burst).isOdd);
+            final sender = fromA ? aliceBridge : bobBridge;
+            final receiver = fromA ? bobBridge : aliceBridge;
+            final target = fromA ? bobContact : aliceContact;
+            final source = fromA ? aliceContact : bobContact;
+            final type = pattern[i % pattern.length];
+            final attachment =
+                type == 'F' ? await ImageAttachment.seal(pixels) : null;
+            final text =
+                attachment?.manifest ?? (type == 'T' ? 'turn $i' : compact);
+            final out = await sender.prepareOutbound(
+                contact: target,
+                mode: V3HandshakeMode.normal,
+                carrierMode: V3ChatCarrierMode.text,
+                text: text,
+                eligibilityPolicy: sender.eligibilityForContact(target),
+                eligibilityForContact: sender.eligibilityForContact);
+            expect(out.parts, hasLength(1));
+            if (i == 0) expect(out.carriesPreFs, isTrue);
+            if (out.purpose == V3ChatOutboundPurpose.application) {
+              firstProtected ??= i + 1;
+              protectedSenders.add(sender.localIdentityId);
+            }
+            await sender.markExported(out);
+            final token = out.bundledText;
+            final packet = attachment == null
+                ? null
+                : FullImage.read(FullImage.render(
+                    (sealed: token, body: attachment.body, source: null)));
+            final carrier = packet?.sealed ??
+                (type == 'C'
+                    ? ImageCarrier.read(ImageCarrier.render(token))
+                    : token);
+            final result = await receiver.receiveCarrier(
+                imageOnly: type != 'T',
+                carrier: carrier,
+                contacts: [source],
+                modeForContact: receiver.modeForContact,
+                eligibilityForContact: receiver.eligibilityForContact,
+                ensureEligibilityForContact: receiver.ensureContactPolicy);
+            expect(result.status, V3ChatInboundStatus.delivered,
+                reason: 'delivery ${i + 1}');
+            expect(
+                result.payload?.text ==
+                    (attachment == null ? text : ImageManifest.label),
+                isTrue);
+            if (packet != null) {
+              final id = 'v3m:${result.payload!.stableMessageId}';
+              expect(
+                  await receiver.storeImageBody(packet.body!,
+                      contactId: source.identityId,
+                      outgoing: false,
+                      recordId: id),
+                  isTrue);
+              expect(await receiver.openImageBody(id), pixels);
+            }
+            final ast = await aliceBridge.securityStatus(
+                contact: bobContact,
+                selectedMode: V3HandshakeMode.normal,
+                eligibilityPolicy:
+                    aliceBridge.eligibilityForContact(bobContact));
+            final bst = await bobBridge.securityStatus(
+                contact: aliceContact,
+                selectedMode: V3HandshakeMode.normal,
+                eligibilityPolicy:
+                    bobBridge.eligibilityForContact(aliceContact));
+            if (ast.isActive) firstA ??= i + 1;
+            if (bst.isActive) firstB ??= i + 1;
+            if (i < burst) expect(ast.isActive && bst.isActive, isFalse);
+            if (firstA != null) expect(ast.isActive, isTrue);
+            if (firstB != null) expect(bst.isActive, isTrue);
+            if (ast.isActive && bst.isActive && protectedSenders.length == 2) {
+              // ignore: avoid_print
+              print(
+                  'FS_RESULT pattern=$pattern burst=$burst A=$firstA B=$firstB firstProtected=$firstProtected bothSent=${i + 1}');
+              break;
+            }
+          }
+          expect(firstA, isNotNull);
+          expect(firstB, isNotNull);
+          expect(protectedSenders, hasLength(2));
+        } finally {
+          aliceMessages.dispose();
+          bobMessages.dispose();
+          await aliceRuntime.close();
+          await bobRuntime.close();
+        }
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
+  }
+
+  Future<void> bootstrapImage(bool full) async {
     final aliceRuntime = await V3ApplicationSessionRuntime.open(
       localIdentity: alice,
       scopeToken: aliceScope,
-      sckaBackend: _InitialSckaBackend(),
+      sckaBackend: imageBackend(),
     );
     final bobRuntime = await V3ApplicationSessionRuntime.open(
       localIdentity: bob,
       scopeToken: bobScope,
-      sckaBackend: _InitialSckaBackend(),
+      sckaBackend: imageBackend(),
+    );
+    final aliceMessages = MessagesRepository();
+    final bobMessages = MessagesRepository();
+    await aliceMessages.setActiveContext(
+      scopeToken: aliceScope,
+      storageKey: SecretKey(_testBytes(32, 0x82)),
+    );
+    await bobMessages.setActiveContext(
+      scopeToken: bobScope,
+      storageKey: SecretKey(_testBytes(32, 0x92)),
+    );
+    final aliceBridge = V3ApplicationChatBridge(
+      runtime: aliceRuntime,
+      messagesRepository: aliceMessages,
+      keyTag: 'alice-primary',
+    );
+    final bobBridge = V3ApplicationChatBridge(
+      runtime: bobRuntime,
+      messagesRepository: bobMessages,
+      keyTag: 'bob-primary',
+    );
+    final aliceContact = V3IdentityAdapter.toRemoteIdentity(
+      alice.publicIdentity,
+      verified: true,
+    );
+    final bobContact = V3IdentityAdapter.toRemoteIdentity(
+      bob.publicIdentity,
+      verified: true,
+    );
+
+    try {
+      final payload = 'LG-photo-1:${'A' * 7200}';
+      Future<V3ChatOutboundExport> send() => aliceBridge.prepareOutbound(
+          contact: bobContact,
+          mode: V3HandshakeMode.normal,
+          carrierMode: V3ChatCarrierMode.text,
+          text: payload,
+          eligibilityPolicy: aliceBridge.eligibilityForContact(bobContact));
+      Future<V3ChatInboundResult> receive(String carrier) =>
+          bobBridge.receiveCarrier(
+              imageOnly: true,
+              carrier: carrier,
+              contacts: [aliceContact],
+              modeForContact: bobBridge.modeForContact,
+              eligibilityForContact: bobBridge.eligibilityForContact,
+              ensureEligibilityForContact: bobBridge.ensureContactPolicy,
+              pinMaximumDevice: bobBridge.pinMaximumDevice);
+      await aliceBridge.ensureContactPolicy(bobContact, V3HandshakeMode.normal);
+      await bobBridge.ensureContactPolicy(aliceContact, V3HandshakeMode.normal);
+      if (full) {
+        await checkAttachment(aliceBridge, bobBridge, bobContact,
+            V3HandshakeMode.normal, receive, bobMessages, bobRuntime);
+        return;
+      }
+      final first = await send();
+      expect(first.bundledText.startsWith('i1.'), isTrue);
+      expect(first.bundledText.length, lessThanOrEqualTo(19834));
+      final restored = await aliceBridge.pendingExportsForContact(
+          contact: bobContact,
+          carrierMode: V3ChatCarrierMode.text,
+          imagesOnly: true);
+      expect(restored.single.bundledText, first.bundledText);
+      final token = first.parts.single.split('\n').first;
+      final tampered =
+          token.replaceRange(500, 501, token[500] == 'A' ? 'B' : 'A');
+      expect((await receive(tampered)).status, V3ChatInboundStatus.invalid);
+      final cover = PhotoCover.prepare(
+          File('assets/covers/Mountain_Lake_Sunset.jpg').readAsBytesSync());
+      final wrapped = PhotoCover.render((
+        sealed: restored.single.bundledText,
+        rgb: cover,
+        mode: CoverMode.jpeg
+      ));
+      final carrier = ImageCarrier.render(first.bundledText);
+      final jpeg = img.encodeJpg(img.decodePng(carrier)!,
+          quality: 70, chroma: img.JpegChroma.yuv420);
+      final result = await receive(ImageCarrier.read(jpeg));
+      expect(result.status, V3ChatInboundStatus.delivered);
+      expect(result.payload?.text == payload, isTrue);
+      final receivedId = 'v3m:${result.payload!.stableMessageId}';
+      final record = (await bobMessages.getAllMessages())
+          .singleWhere((m) => m.id == receivedId);
+      expect(record.text, ImageFormatV1.compactLabel);
+      expect(record.toMap().toString().contains(payload), isFalse);
+      expect(await bobBridge.loadPlaintext(receivedId),
+          ImageFormatV1.compactLabel);
+      expect(await bobBridge.loadCompactImage(receivedId) == payload, isTrue);
+      // Rewrapping the pending ciphertext does not bypass replay checks.
+      expect((await receive(ImageCarrier.read(wrapped))).payload, isNull);
+      expect((await receive(first.bundledText)).payload, isNull);
+      await aliceBridge.markExported(first);
+      final photo = ImagePayload.prepare(
+          img.encodePng(img.Image(width: 128, height: 90)));
+      final second = await aliceBridge.prepareOutbound(
+          contact: bobContact,
+          mode: V3HandshakeMode.normal,
+          carrierMode: V3ChatCarrierMode.text,
+          text: photo,
+          eligibilityPolicy: aliceBridge.eligibilityForContact(bobContact));
+      final decoded = await receive(
+          ImageCarrier.read(ImageCarrier.render(second.bundledText)));
+      expect(decoded.payload?.text == photo, isTrue);
+      await aliceBridge.markExported(second);
+      final activeSenders = <String>{};
+      for (var i = 0; i < 12 && activeSenders.length < 2; i++) {
+        final sender = i.isEven ? bobBridge : aliceBridge;
+        final receiver = i.isEven ? aliceBridge : bobBridge;
+        final target = i.isEven ? aliceContact : bobContact;
+        final out = await sender.prepareOutbound(
+            contact: target,
+            mode: V3HandshakeMode.normal,
+            carrierMode: V3ChatCarrierMode.text,
+            text: photo,
+            eligibilityPolicy: sender.eligibilityForContact(target));
+        if (out.purpose == V3ChatOutboundPurpose.application) {
+          activeSenders.add(sender.localIdentityId);
+        }
+        await sender.markExported(out);
+        final received = await receiver.receiveCarrier(
+            imageOnly: true,
+            carrier: ImageCarrier.read(PhotoCover.render(
+                (sealed: out.bundledText, rgb: cover, mode: CoverMode.exact))),
+            contacts: [i.isEven ? bobContact : aliceContact],
+            modeForContact: receiver.modeForContact,
+            eligibilityForContact: receiver.eligibilityForContact,
+            ensureEligibilityForContact: receiver.ensureContactPolicy,
+            pinMaximumDevice: receiver.pinMaximumDevice);
+        expect(received.payload?.text == photo, isTrue,
+            reason: 'image turn $i: ${received.status}');
+        final id = 'v3m:${received.payload!.stableMessageId}';
+        expect(await receiver.loadPlaintext(id), ImageFormatV1.compactLabel);
+        expect(await receiver.loadCompactImage(id) == photo, isTrue);
+      }
+      expect(activeSenders, hasLength(2));
+    } finally {
+      aliceMessages.dispose();
+      bobMessages.dispose();
+      await aliceRuntime.close();
+      await bobRuntime.close();
+    }
+  }
+
+  Future<void> maximumImage(bool full) async {
+    final aliceRuntime = await V3ApplicationSessionRuntime.open(
+      localIdentity: alice,
+      scopeToken: aliceScope,
+      sckaBackend: imageBackend(),
+    );
+    final bobRuntime = await V3ApplicationSessionRuntime.open(
+      localIdentity: bob,
+      scopeToken: bobScope,
+      sckaBackend: imageBackend(),
     );
     final aliceMessages = MessagesRepository();
     final bobMessages = MessagesRepository();
@@ -331,6 +799,14 @@ void main() {
         aliceContact,
         V3HandshakeMode.maximum,
       );
+      await expectLater(
+          aliceBridge.prepareOutbound(
+              contact: bobContact,
+              mode: V3HandshakeMode.maximum,
+              carrierMode: V3ChatCarrierMode.text,
+              text: 'LG-photo-1:AA==',
+              eligibilityPolicy: alicePolicy),
+          throwsStateError);
       final offer = await aliceBridge.prepareOutbound(
         contact: bobContact,
         mode: V3HandshakeMode.maximum,
@@ -370,14 +846,79 @@ void main() {
         aliceBridge.eligibilityForContact(bobContact)!.revision,
       );
       await aliceBridge.markExported(confirmation, partIndex: 0);
+      Future<V3ChatInboundResult> receiveImage(String carrier) =>
+          bobBridge.receiveCarrier(
+              carrier: carrier,
+              contacts: [aliceContact],
+              modeForContact: bobBridge.modeForContact,
+              eligibilityForContact: bobBridge.eligibilityForContact,
+              ensureEligibilityForContact: bobBridge.ensureContactPolicy,
+              pinMaximumDevice: bobBridge.pinMaximumDevice);
+      for (final part in confirmation.parts) {
+        await receiveImage(part);
+      }
+      if (full) {
+        await checkAttachment(aliceBridge, bobBridge, bobContact,
+            V3HandshakeMode.maximum, receiveImage, bobMessages, bobRuntime);
+        return;
+      }
+      final payload = 'LG-photo-1:${'A' * 7200}';
+      final image = await aliceBridge.prepareOutbound(
+          contact: bobContact,
+          mode: V3HandshakeMode.maximum,
+          carrierMode: V3ChatCarrierMode.text,
+          text: payload,
+          eligibilityPolicy: aliceBridge.eligibilityForContact(bobContact));
+      expect(image.messageExport!.image, isTrue);
+      expect(image.bundledText.length, lessThanOrEqualTo(19834));
+      final retry = await aliceBridge.pendingExportsForContact(
+          contact: bobContact,
+          carrierMode: V3ChatCarrierMode.text,
+          imagesOnly: true);
+      expect(retry.single.bundledText == image.bundledText, isTrue);
+      final covered = PhotoCover.render((
+        sealed: retry.single.bundledText,
+        rgb: PhotoCover.prepare(
+            File('assets/covers/Waves_at_beach.jpg').readAsBytesSync()),
+        mode: CoverMode.jpeg
+      ));
+      final jpeg = img.encodeJpg(img.decodePng(covered)!,
+          quality: 75, chroma: img.JpegChroma.yuv420);
+      expect(
+          (await receiveImage(ImageCarrier.read(jpeg))).payload?.text ==
+              payload,
+          isTrue);
+      expect((await receiveImage(image.bundledText)).payload, isNull);
     } finally {
       aliceMessages.dispose();
       bobMessages.dispose();
       await aliceRuntime.close();
       await bobRuntime.close();
     }
-  });
+  }
 
+  for (final maximum in [false, true]) {
+    test('private image with passphrase identities maximum=$maximum', () async {
+      await alice.close();
+      await bob.close();
+      alice = await factory.restorePassphrase(
+          mnemonic: aliceMnemonic, passphrase: 'fixture-a');
+      bob = await factory.restorePassphrase(
+          mnemonic: bobMnemonic, passphrase: 'fixture-b');
+      if (maximum) {
+        await maximumImage(true);
+      } else {
+        await bootstrapImage(true);
+      }
+    });
+  }
+  for (final full in [false, true]) {
+    test('image bootstrap, tamper, restore and replay full=$full',
+        () => bootstrapImage(full));
+    test(
+        'maximum confirmation uses the policy revision after device pin full=$full',
+        () => maximumImage(full));
+  }
   test('durable handshake establishes and restores both application sessions',
       () async {
     final aliceBackend = _InitialSckaBackend();

@@ -66,6 +66,11 @@ final class SystemKeyboardHost {
       self.mailboxLock.lock()
       defer { self.mailboxLock.unlock() }
       switch call.method {
+      case "takePhotoRequest":
+        guard self.isEmbedded, self.configured, let group = self.groupIdentifier else {
+          result(nil); return
+        }
+        result(KeyboardPhotoRequest.take(group: group))
       case "readEnabled":
         result(MailboxCryptoAvailability.isSupported && self.isEmbedded && self.defaults.bool(forKey: Self.enabledKey))
       case "configure":
@@ -73,6 +78,7 @@ final class SystemKeyboardHost {
               let enabled = args["enabled"] as? Bool else { result(false); return }
         self.revoke()
         let accepted = !enabled || (MailboxCryptoAvailability.isSupported && self.isEmbedded && self.groupIdentifier != nil)
+        if !enabled, let group = self.groupIdentifier { KeyboardPhotoRequest.clear(group: group) }
         self.configured = enabled && accepted
         self.traceHost(self.configured ? "configuredOn" : "configuredOff")
         self.defaults.set(self.configured, forKey: Self.enabledKey)

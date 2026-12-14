@@ -25,6 +25,26 @@ class _ScopedStorage extends TestFlutterSecureStoragePlatform {
   _ScopedStorage(super.data);
 
   final calls = <Map<String, String>>[];
+  final writes = <String, Map<String, String>>{};
+  @override
+  Future<void> write(
+      {required String key,
+      required String value,
+      required Map<String, String> options}) async {
+    writes[key] = Map.of(options);
+    await super.write(key: key, value: value, options: options);
+  }
+
+  @override
+  Future<String?> read(
+      {required String key, required Map<String, String> options}) async {
+    if (writes[key]?['accessibility'] != null &&
+        writes[key]!['accessibility'] != options['accessibility']) {
+      return null;
+    }
+    return super.read(key: key, options: options);
+  }
+
   bool retainOneItem = false;
 
   @override
@@ -68,6 +88,33 @@ void main() {
         documents: documents,
         resetAppSecureStorage: reset ?? storage.resetForFreshIosInstallation,
       );
+
+  test('iOS preserves legacy roots and restricts fresh ones to this device',
+      () async {
+    for (final key in [
+      'layergram_db_master_key_v2',
+      'layergram_local_identity_v2'
+    ]) {
+      await storage.write(key, 'new');
+      expect(platform.writes[key]!['accessibility'], 'unlocked_this_device');
+      expect(await storage.read(key), 'new');
+      await platform.write(
+          key: key, value: 'legacy', options: {'accessibility': 'unlocked'});
+      expect(await storage.read(key), 'legacy');
+      await storage.write(key, 'updated');
+      expect(platform.writes[key]!['accessibility'], 'unlocked');
+      expect(await storage.read(key), 'updated');
+    }
+    await storage.write('other', 'other');
+    expect(platform.writes['other']!['accessibility'], 'unlocked');
+  });
+
+  test('Android preserves storage on plugin errors', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await storage.write('test', 'sample');
+    expect(platform.writes['test']!['resetOnError'], 'false');
+    expect(platform.writes['test']!['migrateWithBackup'], 'true');
+  });
 
   File witness() =>
       File('${documents.path}/${IosInstallationBoundary.markerFileName}');

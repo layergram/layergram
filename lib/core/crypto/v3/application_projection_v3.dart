@@ -18,6 +18,7 @@ import 'dart:typed_data';
 import 'package:base32/base32.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
+import '../../images/image_format.dart';
 import '../../storage/messages_repository_core.dart';
 import '../fs_message_classification.dart';
 import '../models.dart';
@@ -145,6 +146,9 @@ final class V3ApplicationMessageProjector {
             canonicalPayload: content,
             message: MessageRecord(
               id: recordId,
+              imageDigest: payload.imageManifest == null
+                  ? null
+                  : ImageManifest.digest(payload.imageManifest!),
               senderId: senderIsLocal
                   ? _localIdentityId
                   : _identityId(payload.senderIdentityDigest),
@@ -225,7 +229,8 @@ final class V3ApplicationMessageProjector {
           if (_sameProjectedBaseMetadata(existing, entry.value.message) &&
               existing.readAt == null &&
               entry.value.message.readAt != null) {
-            await _addMessage(entry.value.message);
+            await _addMessage(
+                entry.value.message.copyWith(imageBody: existing.imageBody));
             updated++;
             continue;
           } else {
@@ -262,7 +267,8 @@ final class V3ApplicationMessageProjector {
   ///
   /// Metadata must still exist in the active repository. A user-deleted or
   /// expired projection therefore cannot be resurrected by a plaintext lookup.
-  Future<String?> loadPlaintext(String messageRecordId) async {
+  Future<String?> loadPlaintext(String messageRecordId,
+      {bool manifestOnly = false}) async {
     _ensureOpen();
     if (!messageRecordId.startsWith(messageIdPrefix)) return null;
     if (_presentationStates[messageRecordId]?.isDeleted == true) return null;
@@ -310,6 +316,9 @@ final class V3ApplicationMessageProjector {
           if (senderIsLocal == recipientIsLocal) continue;
           final expectedMetadata = MessageRecord(
             id: messageRecordId,
+            imageDigest: payload.imageManifest == null
+                ? null
+                : ImageManifest.digest(payload.imageManifest!),
             senderId: _identityId(payload.senderIdentityDigest),
             recipientId: _identityId(payload.recipientIdentityDigest),
             direction: senderIsLocal ? 'outgoing' : 'incoming',
@@ -335,7 +344,7 @@ final class V3ApplicationMessageProjector {
             );
           }
           canonicalPayload ??= Uint8List.fromList(content);
-          result = payload.text;
+          result = manifestOnly ? payload.imageManifest : payload.text;
         } finally {
           if (content != null) _wipe(content);
           committed.wipeContent();
@@ -461,6 +470,7 @@ bool _sameProjectedMetadata(MessageRecord left, MessageRecord right) {
       left.recipientId == right.recipientId &&
       left.direction == right.direction &&
       left.timestamp == right.timestamp &&
+      left.imageDigest == right.imageDigest &&
       left.text == null &&
       right.text == null &&
       left.ciphertextBase64 == null &&

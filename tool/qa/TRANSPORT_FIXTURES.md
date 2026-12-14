@@ -617,3 +617,112 @@ Keep synthetic native custody tests in the separate isolated `.qa` package and
 App Group. Do not run those fixtures in the installation holding the real UI
 conversation. Record successful checks, failed stages and missing capabilities
 separately; a cryptographic fixture pass does not certify physical UI behavior.
+
+## Images and direct text through Android shares
+
+The Android debug transport also accepts ACTION_SEND for image/* and text/plain.
+Build with android_transport_fixture/build.sh using the SDK and JDK specified
+above. Install only on a test device with a free fixture package ID. Choose
+Transport QA in the native Android share sheet, never a real contact. There
+is no network permission. Each delivery goes to a unique cache/transport
+subdirectory in the receiver. Only consume folders containing the ready marker.
+Use run-as on the debug fixture to retrieve them. Forward test files via the
+developer channel to the receiving test installation. The transport does not
+read Layergram storage, decrypt messages or itself connect the devices.
+
+Require byte-exact original PNG and text. Check the lossless PNG re-encode,
+JPEG 95, 85, 75, 50 and 25, half-size PNG and half-size JPEG 75. Also exercise
+the independent Mac relay with a directory of uniquely named disposable PNGs
+and UTF-8 txt files and a new output directory
+
+    python3 tool/qa/transport_relay.py INPUT NEW_OUTPUT
+
+It uses macOS sips for JPEG, two successive encodes and a 480 pixel bound.
+Text cases include normalization, whitespace, CRLF, removed format characters
+and truncation. Compare each input and variant digest to distinguish an actual
+transformation from a no-op. Test each variant in a fresh receiving context.
+Record exact authenticated content, clean rejection or error. For full images
+compare decrypted bytes and request the untouched PNG. For reduced images
+compare the expected encoded copy. Confirm local JPEG-75 verification where
+offered. Never assume a quality setting guarantees interoperability. Repeat
+accepted variants in the same chat for replay testing. A truncated direct
+bundle may still contain the entire application item but omit setup data.
+Verify subsequent FS advancement separately. No wrong content, silent data loss
+or crashes are acceptable. Remove offline test caches when done.
+
+## First chat after an update and camera regression
+
+1. On a clean install and on an upgrade, open a legacy chat first. It must not
+   consume the image tip. Open a chat with the image menu and tap it while
+   highlighted. Check the menu opens immediately. Repeat after changing chats,
+   switching identities where supported, force quitting and restarting. The
+   tip must never appear again. Check English, Italian, Spanish and Russian.
+2. With no message history or with v3 activity, verify there is no migration
+   prompt. Repeat with v2-only history scoped to the current identity and no
+   acknowledgement. Check the migration prompt independently of the photo tip.
+3. On physical Android, start the integrated camera from a cold process,
+   grant permission, verify the preview survives its first layout, wait for
+   the enabled shutter and capture a disposable test card. Repeat after
+   rotation, cancellation and relaunch. Check the quality picker, then send
+   through the offline transport and verify the recovered image on a peer.
+   An open dialog alone does not count. Record a timeout or crash as a failure.
+4. On phones with both cameras, switch back to front and back again. Check
+   that capture stays disabled until the selected lens produces a new frame.
+   Verify the front preview, orientation, cancel and retry, and absence of the
+   switch on a single-camera device. Never save a personal photo as evidence.
+
+## Physical camera round trips before release
+
+Use two disposable installations and a non-sensitive test card. Avoid people,
+screens and documents with personal data. Record the source commit, platform
+builds, camera selected, first-frame event and transport result. Stage only
+the exported encrypted file. Never include a recovery phrase, private key,
+raw camera frame, or an identifiable photo in the evidence.
+
+| Sender | Lens | Receiver | Original | JPEG 75 | Half-size JPEG 75 | Replay |
+|---|---|---|---|---|---|---|
+| Android | rear | iPhone | | | | |
+| Android | front | iPhone | | | | |
+| iPhone | rear | Android | | | | |
+| iPhone | front | Android | | | | |
+
+1. Verify the intended peer and select Normal with no established session.
+   Use isolated test identities or a fresh session store for each independent
+   first-send case. Check the first send does not require an acknowledgement.
+2. Start the integrated camera. Confirm a live preview and enabled shutter,
+   switch to the specified lens, wait for a new frame and take a new photo.
+   Exercise switching back, cancellation, denied permission and recovery.
+   A gallery fixture, preview or camera-open callback cannot count as a shot.
+3. Choose reduced quality and a photographic cover with the JPEG check.
+   Record the SHA-256 of the prepared JPEG in the test harness before sealing.
+   The source JPEG differs because resizing and metadata removal are expected.
+   Verify the public preview and export the PNG to the separate offline app.
+4. Use the Android transport app as the common relay in both directions. For
+   share-sheet tests select Transport QA. For controlled device-bridge tests
+   stage the exported PNG in the transport app's private cache as exactly
+   android-back.png, android-front.png, ios-back.png or ios-front.png. Use
+   the fixture's non-exported provider in an explicit SEND intent, e.g.
+
+   ```sh
+   adb -s "$ANDROID_SERIAL" shell am start -W -f 0x20000000 \
+     -n app.layergram.keyboardprobe/.ImageTransportActivity \
+     -a android.intent.action.SEND -t image/png \
+     --eu android.intent.extra.STREAM content://app.layergram.keyboardprobe.fixture/ios-back.png
+   ```
+
+   Wait for the new `cache/transport/<uuid>/ready` marker. Repeat with
+   a different input while the same receiver activity remains in front.
+   Require a distinct ready directory for each intent, including warm starts. Compare SHA-256 of
+   original.png with the export. Deliver only the relay outputs to the other
+   test app. Record whether the system sheet or the development bridge was used.
+5. For each transport variant use an isolated receive state so that replay
+   protection cannot mask decoding failures. Decode, authenticate and compare
+   SHA-256 of the recovered JPEG to the prepared JPEG. Import it again in the
+   same receive state and require no second delivery. A damaged variant must
+   either match exactly or be rejected without exposing partial plaintext.
+   Require success for the original. Record recompression outcomes separately.
+6. Also exercise the full-resolution grid and cover with unmodified PNG and
+   compare the recovered normalized PNG. Verify first-message text, mixed
+   photo/text replies, eventual forward secrecy, and a text follow-up after
+   rejection by a client without photo support. Maximum must enforce its pin.
+   Remove disposable identities and carriers after retaining sanitized results.

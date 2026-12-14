@@ -79,6 +79,46 @@ final class V3LocalIdentityHandle {
     await _mlKem768PrivateKeyHandle.close();
   }
 
+  /// Image bootstrap only. A fresh KEM ciphertext is part of the authenticated
+  /// header. Both fixed-width secrets are required to derive the message key.
+  Future<({Uint8List header, SecretKey key})> imageBootstrapKey({
+    required V3PublicIdentity remote,
+    required Uint8List header,
+    Uint8List? receivedCiphertext,
+  }) async {
+    if (_isClosed || _localStorageRoot == null) {
+      throw StateError('Full identity required');
+    }
+    final kem = receivedCiphertext == null
+        ? await _mlKem768Backend.encapsulate(remote.mlKem768PublicKey)
+        : null;
+    final ciphertext = kem?.ciphertext ?? receivedCiphertext!;
+    final pq = kem?.sharedSecret ??
+        await _mlKem768Backend.decapsulate(
+            _mlKem768PrivateKeyHandle, ciphertext);
+    Uint8List? dh, ikm, key;
+    try {
+      _V3HandshakePrimitives.validateMlKemSecret(pq);
+      dh = await _V3HandshakePrimitives._dh(
+          _x25519PrivateSeed, remote.x25519PublicKey);
+      ikm = Uint8List(64)
+        ..setAll(0, dh)
+        ..setAll(32, pq);
+      final aad = Uint8List.fromList([...header, ...ciphertext]);
+      key = await _V3HandshakePrimitives._hkdf(
+          ikm: ikm,
+          salt: Uint8List.fromList(crypto.sha256.convert(aad).bytes),
+          info: Uint8List.fromList('layergram/v3/image-bootstrap/v1'.codeUnits),
+          length: 32);
+      return (header: aad, key: SecretKey(Uint8List.fromList(key)));
+    } finally {
+      pq.fillRange(0, pq.length, 0);
+      dh?.fillRange(0, dh.length, 0);
+      ikm?.fillRange(0, ikm.length, 0);
+      key?.fillRange(0, key.length, 0);
+    }
+  }
+
   /// Derives the scoped Aux-record key without exposing its root material.
   Future<SecretKey> deriveAuxStorageKey() {
     final root = _localStorageRoot;

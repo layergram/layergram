@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
+
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../crypto/models.dart';
-import '../crypto/sealed_map_cipher.dart';
+import '../crypto/fs_message_classification.dart';
+import '../images/image_format.dart';
+import 'message_archive.dart';
 import 'local_database.dart';
 
 class MessagesRepositoryCore {
@@ -21,13 +23,16 @@ class MessagesRepositoryCore {
   final List<MessageRecord> _messages = [];
   final _controller = StreamController<List<MessageRecord>>.broadcast();
 
-  SecretKey? _storageKey;
+  SecretKeyData? _storageKey;
   String? _scopeToken;
   Future<void> _loadFuture = Future.value();
   Future<void> _operationTail = Future.value();
   bool _disposeRequested = false;
   int _reloadGeneration = 0;
-  String? _visibleRecordKey;
+  ArchiveLocation? _visibleLocation;
+  Uint8List? _routingKey;
+  MessageArchive get _archive =>
+      MessageArchive(_box, _scopeToken!, _routingKey, _storageKey!);
   int _contextLeaseRevision = 0;
   bool _contextLeaseAdmissionReady = false;
   Completer<void> _contextReady = Completer<void>();
@@ -39,11 +44,10 @@ class MessagesRepositoryCore {
     }
   }
 
-  static final Random _random = Random.secure();
-
   Future<void> setActiveContext({
     required String? scopeToken,
     required SecretKey? storageKey,
+    Uint8List? messageRoutingKey,
   }) {
     // The synchronous call is the context boundary: outstanding leases must
     // stop being admissible before any key material is loaded, not when the
@@ -53,7 +57,13 @@ class MessagesRepositoryCore {
     return _serialized(() async {
       final detachedKey = await _detachStorageKey(storageKey);
       final previousKey = _storageKey;
+      _routingKey?.fillRange(0, _routingKey!.length, 0);
+      _routingKey = messageRoutingKey == null
+          ? null
+          : Uint8List.fromList(messageRoutingKey);
       _scopeToken = scopeToken;
+      _messages.clear();
+      _visibleLocation = null;
       _storageKey = detachedKey;
       _destroyStorageKey(previousKey);
       _loadFuture = _reloadFromBox();
@@ -86,13 +96,6 @@ class MessagesRepositoryCore {
 
   bool get _hasScope => (_scopeToken ?? '').isNotEmpty;
 
-  String get _keyPrefix => 'm|${_scopeToken!}|';
-
-  String _scopedKey(String storageId) => '$_keyPrefix$storageId';
-
-  bool _isScopedKey(Object? key) =>
-      key is String && _hasScope && key.startsWith(_keyPrefix);
-
   Future<void> _ensureLoaded() async {
     await _loadFuture;
   }
@@ -101,30 +104,16 @@ class MessagesRepositoryCore {
     final generation = ++_reloadGeneration;
     final storageKey = _storageKey;
     final visibleMessages = <MessageRecord>[];
-    String? visibleRecordKey;
-
-    if (_hasScope) {
-      for (final key in _box.keys) {
-        if (!_isScopedKey(key)) continue;
-        final raw = _box.get(key);
-        if (raw == null) continue;
-        final persisted = Map<dynamic, dynamic>.from(raw);
-        final scopedKey = key as String;
-
-        if (!_isSealedPersistedRecord(persisted)) {
-          continue;
+    ArchiveLocation? visibleLocation;
+    if (_hasScope && storageKey != null) {
+      final archive = _archive;
+      for (final root in archive.roots()) {
+        final entry = await archive.readCurrent(root, storageKey);
+        if (entry == null) continue;
+        for (final m in _messagesFromState(entry.state)) {
+          visibleMessages.add(await _protectImage(m));
         }
-
-        final decrypted = await _decryptPersistedRecord(
-          persisted,
-          storageKey: storageKey,
-        );
-        if (decrypted == null) {
-          continue;
-        }
-
-        visibleMessages.addAll(_messagesFromState(decrypted));
-        visibleRecordKey ??= scopedKey;
+        visibleLocation ??= entry.location;
       }
     }
 
@@ -133,24 +122,8 @@ class MessagesRepositoryCore {
     _messages
       ..clear()
       ..addAll(visibleMessages);
-    _visibleRecordKey = visibleRecordKey;
+    _visibleLocation = visibleLocation;
     _sortAndPrune();
-  }
-
-  bool _isSealedPersistedRecord(Map<dynamic, dynamic> persisted) {
-    return persisted['encryptedRecord'] is String;
-  }
-
-  Future<Map<String, dynamic>?> _decryptPersistedRecord(
-    Map<dynamic, dynamic> persisted, {
-    required SecretKey? storageKey,
-  }) async {
-    final encryptedRecord = persisted['encryptedRecord'] as String?;
-    if (encryptedRecord == null || storageKey == null) return null;
-    return SealedMapCipher.decrypt(
-      encryptedRecord: encryptedRecord,
-      key: storageKey,
-    );
   }
 
   List<MessageRecord> _messagesFromState(Map<String, dynamic> state) {
@@ -234,29 +207,16 @@ class MessagesRepositoryCore {
     // normal message operations must leave them untouched. Never cache and
     // replay opaque envelopes: another repository may have deleted a custody
     // journal or imported a newer ratchet state since this view was loaded.
-    if (_visibleRecordKey != null) {
-      await _box.delete(_visibleRecordKey);
-    }
+    // Keep the previous encrypted state until the replacement is ready.
     final storageKey = _storageKey;
     if (_messages.isEmpty || storageKey == null) {
-      _visibleRecordKey = null;
+      final old = _visibleLocation;
+      if (old != null) await _box.deleteAll([old.root, ...old.pieces]);
+      _visibleLocation = null;
       return;
     }
-
-    final encryptedRecord = await SealedMapCipher.encrypt(
-      record: _stateToPayload(),
-      key: storageKey,
-    );
-    final recordKey = _visibleRecordKey ?? _scopedKey(_newOpaqueStorageId());
-    await _box.put(recordKey, {
-      'encryptedRecord': encryptedRecord,
-    });
-    _visibleRecordKey = recordKey;
-  }
-
-  String _newOpaqueStorageId() {
-    final bytes = List<int>.generate(16, (_) => _random.nextInt(256));
-    return 'r${base64Url.encode(bytes).replaceAll('=', '')}';
+    _visibleLocation =
+        await _archive.write(_stateToPayload(), storageKey, _visibleLocation);
   }
 
   Future<void> add(MessageRecord message, {SecretKey? storageKey}) =>
@@ -295,25 +255,127 @@ class MessagesRepositoryCore {
     if (_messages.any((m) => _isDuplicateIncomingMessage(m, message))) {
       return;
     }
+    final protected = await _protectImage(message);
     _messages.removeWhere((m) => m.id == message.id);
-    _messages.add(message);
+    _messages.add(protected);
     _sortAndPrune();
     await _persistAll();
     _controller.add(List.unmodifiable(_messages));
   }
 
-  Future<void> clearAll() => _serialized(() async {
-        _messages.clear();
-        _visibleRecordKey = null;
-        if (!_hasScope) {
-          _controller.add(const []);
-          return;
-        }
+  // Keep the first-message key or compact JPEG out of the long-lived
+  // repository, stream snapshots and chat search results. Also wrap legacy
+  // records before publishing them. The next aggregate write persists this.
+  static const _sealedImage = 'LG-local-image-1:';
+  static final _imageCipher = AesGcm.with256bits();
+  Uint8List _imageAad(MessageRecord m) => utf8.encode(jsonEncode([
+        _sealedImage,
+        m.id,
+        m.senderId,
+        m.recipientId,
+        m.direction,
+        m.keyTag,
+        m.imageDigest
+      ]));
 
-        final keysToDelete = _box.keys.where(_isScopedKey).toList();
-        for (final key in keysToDelete) {
-          await _box.delete(key);
+  Future<MessageRecord> _protectImage(MessageRecord m) async {
+    if (!m.isV3Encrypted ||
+        m.fsClassification != FsMessageClassification.preFs) {
+      return m;
+    }
+    final value = m.preFsImageManifest ?? m.text;
+    if (value == null || !ImageFormatV1.matches(value)) return m;
+    final plain = utf8.encode(value);
+    try {
+      final box = await _imageCipher.encrypt(plain,
+          secretKey: _storageKey!, aad: _imageAad(m));
+      return m.copyWith(
+          sealedImage: _sealedImage + base64Encode(box.concatenation()),
+          text: m.imageDigest == null
+              ? ImageFormatV1.compactLabel
+              : ImageManifest.label);
+    } finally {
+      plain.fillRange(0, plain.length, 0);
+    }
+  }
+
+  Future<String?> readProtectedImage(
+          MessageRecord record, MessagesRepositoryContextLease? lease) =>
+      _serialized(() async {
+        if (lease != null) _validateContextLease(lease);
+        final stored = record.preFsImageManifest;
+        if (stored == null ||
+            !stored.startsWith(_sealedImage) ||
+            !_messages.contains(record) ||
+            record.isDeleted ||
+            (record.deleteAfterRead && record.readAt != null) ||
+            (record.expireAfter != null && record.expireAfter! < _now)) {
+          return null;
         }
+        final box = SecretBox.fromConcatenation(
+            base64Decode(stored.substring(_sealedImage.length)),
+            nonceLength: 12,
+            macLength: 16);
+        final clear = await _imageCipher.decrypt(box,
+            secretKey: _storageKey!, aad: _imageAad(record));
+        try {
+          if (lease != null) _validateContextLease(lease);
+          return ascii.decode(clear);
+        } finally {
+          clear.fillRange(0, clear.length, 0);
+        }
+      });
+
+  Future<bool> attachImageBody(
+          {required String id,
+          required String digest,
+          required String encrypted,
+          MessagesRepositoryContextLease? lease}) =>
+      _serialized(() async {
+        if (lease != null) _validateContextLease(lease);
+        await _ensureLoaded();
+        if (!_hasScope || _storageKey == null) return false;
+        final index = _messages.indexWhere((m) =>
+            m.id == id &&
+            m.isV3Encrypted &&
+            m.imageDigest == digest &&
+            m.imageBody == null &&
+            !m.isDeleted &&
+            (m.expireAfter == null || m.expireAfter! >= _now) &&
+            (!m.deleteAfterRead || m.readAt == null));
+        if (index < 0) return false;
+        final previous = _messages[index];
+        _messages[index] = previous.copyWith(imageBody: encrypted);
+        try {
+          await _persistAll();
+        } catch (_) {
+          _messages[index] = previous;
+          rethrow;
+        }
+        _controller.add(List.unmodifiable(_messages));
+        return true;
+      });
+
+  /// Delete authenticated history only. A scope prefix is not proof of
+  /// ownership and may contain protocol state or another passphrase domain.
+  Future<void> clearAll({MessagesRepositoryContextLease? lease}) =>
+      _serialized(() async {
+        await _ensureLoaded();
+        if (lease != null) {
+          _validateContextLease(lease);
+        } else {
+          _ensureContextLeaseAdmissible();
+        }
+        final archive = _archive;
+        final owned = <String>[];
+        for (final root in archive.roots()) {
+          final entry = await archive.readCurrent(root, _storageKey!);
+          if (entry != null) owned.addAll([root, ...entry.location.pieces]);
+        }
+        if (lease != null) _validateContextLease(lease);
+        await _box.deleteAll(owned);
+        _messages.clear();
+        _visibleLocation = null;
         _controller.add(const []);
       });
 
@@ -495,6 +557,9 @@ class MessagesRepositoryCore {
     }
   }
 
+  void checkContextLease(MessagesRepositoryContextLease lease) =>
+      _validateContextLease(lease);
+
   void _validateContextLease(MessagesRepositoryContextLease lease) {
     if (_disposeRequested) {
       throw StateError('MessagesRepository is disposed');
@@ -578,6 +643,7 @@ class MessagesRepositoryCore {
   /// sanitized before identity destruction.
   Future<void> stripEncryptedPlaintextAcrossKnownContexts({
     String? scopeToken,
+    Uint8List? messageRoutingKey,
     Iterable<SecretKey> additionalStorageKeys = const <SecretKey>[],
   }) =>
       _serialized(() async {
@@ -595,69 +661,51 @@ class MessagesRepositoryCore {
           );
         }
 
-        final keyPrefix = 'm|$effectiveScopeToken|';
-        final scopedKeys = _box.keys
-            .where((key) => key is String && key.startsWith(keyPrefix))
-            .toList(growable: false);
-        for (final boxKey in scopedKeys) {
-          final raw = _box.get(boxKey);
-          if (raw == null) continue;
-          final persisted = Map<dynamic, dynamic>.from(raw);
-          if (!_isSealedPersistedRecord(persisted)) continue;
+        for (final candidateKey in candidateKeys) {
+          final matchingKey = (await _detachStorageKey(candidateKey))!;
+          try {
+            final archive = MessageArchive(
+                _box,
+                effectiveScopeToken!,
+                messageRoutingKey ??
+                    (effectiveScopeToken == _scopeToken ? _routingKey : null),
+                matchingKey);
+            for (final boxKey in archive.roots()) {
+              final entry = await archive.readCurrent(boxKey, matchingKey);
+              if (entry == null) continue;
+              final location = entry.location;
+              final decrypted = entry.state;
+              final rawMessages = decrypted['messages'] as List;
+              final sanitizedMessages = <Map<String, dynamic>>[];
+              var valid = true;
+              var changed = false;
+              for (final rawMessage in rawMessages) {
+                if (rawMessage is! Map) {
+                  valid = false;
+                  break;
+                }
+                try {
+                  final message = MessageRecord.fromMap(rawMessage);
+                  final sanitized =
+                      message.text != null && message.ciphertextBase64 != null
+                          ? message.copyWith(clearText: true)
+                          : message;
+                  changed = changed || sanitized.text != message.text;
+                  sanitizedMessages.add(sanitized.toMap());
+                } catch (_) {
+                  valid = false;
+                  break;
+                }
+              }
+              if (!valid || !changed) continue;
 
-          Map<String, dynamic>? decrypted;
-          SecretKey? matchingKey;
-          for (final candidateKey in candidateKeys) {
-            try {
-              decrypted = await _decryptPersistedRecord(
-                persisted,
-                storageKey: candidateKey,
-              );
-            } catch (_) {
-              decrypted = null;
+              final sanitizedState = Map<String, dynamic>.from(decrypted)
+                ..['messages'] = sanitizedMessages;
+              await archive.write(sanitizedState, matchingKey, location);
             }
-            if (decrypted != null) {
-              matchingKey = candidateKey;
-              break;
-            }
+          } finally {
+            matchingKey.destroy();
           }
-          final rawMessages = decrypted?['messages'];
-          if (decrypted == null ||
-              matchingKey == null ||
-              rawMessages is! List) {
-            continue;
-          }
-
-          final sanitizedMessages = <Map<String, dynamic>>[];
-          var valid = true;
-          var changed = false;
-          for (final rawMessage in rawMessages) {
-            if (rawMessage is! Map) {
-              valid = false;
-              break;
-            }
-            try {
-              final message = MessageRecord.fromMap(rawMessage);
-              final sanitized =
-                  message.text != null && message.ciphertextBase64 != null
-                      ? message.copyWith(clearText: true)
-                      : message;
-              changed = changed || sanitized.text != message.text;
-              sanitizedMessages.add(sanitized.toMap());
-            } catch (_) {
-              valid = false;
-              break;
-            }
-          }
-          if (!valid || !changed) continue;
-
-          final sanitizedState = Map<String, dynamic>.from(decrypted)
-            ..['messages'] = sanitizedMessages;
-          final encryptedRecord = await SealedMapCipher.encrypt(
-            record: sanitizedState,
-            key: matchingKey,
-          );
-          await _box.put(boxKey, {'encryptedRecord': encryptedRecord});
         }
 
         if (_scopeToken == effectiveScopeToken) {
@@ -676,6 +724,9 @@ class MessagesRepositoryCore {
       pending.catchError((_) {}).whenComplete(() async {
         final storageKey = _storageKey;
         _storageKey = null;
+        _routingKey?.fillRange(0, _routingKey!.length, 0);
+        _routingKey = null;
+        _messages.clear();
         _destroyStorageKey(storageKey);
         if (!_controller.isClosed) await _controller.close();
       }),

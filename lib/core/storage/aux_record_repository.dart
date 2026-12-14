@@ -15,6 +15,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -59,7 +60,7 @@ final class PreparedAuxRecord {
 /// Stores sealed auxiliary records (FS session state, passphrase settings, etc.)
 /// in the same Hive box as message records, using the same external key pattern:
 ///
-///   m|{scopeToken}|{randomStorageId}  →  { encryptedRecord: "..." }
+///   m|{per-record tag}|{randomStorageId}  →  { encryptedRecord: "..." }
 ///
 /// This makes auxiliary records externally indistinguishable from ordinary
 /// encrypted message archive records. The record type (e.g. "fs_session_state")
@@ -73,9 +74,9 @@ final class PreparedAuxRecord {
 /// ### Lifecycle rules (spec §10.5 / §13)
 /// - delete single message  → does NOT affect aux records
 /// - delete chat            → does NOT affect aux records
-/// - reset identity only    → does NOT affect aux records (only RAM keys are wiped)
-/// - reset messages         → DOES delete aux records (call [clearAll])
-/// - reset all              → DOES delete aux records (call [clearAll])
+/// - remove identity        → clear its sessions, preserving locked domains
+/// - reset history          → preserve protocol state and other key domains
+/// - reset installation     → clear all application database boxes
 ///
 /// ### Nonce safety (spec §8.5.2)
 /// Records are never updated in-place. On update, a new record with a new
@@ -91,9 +92,48 @@ class AuxRecordRepository {
 
   bool get _hasScope => (_scopeToken ?? '').isNotEmpty;
   String get _keyPrefix => 'm|${_scopeToken!}|';
-  String _scopedKey(String storageId) => '$_keyPrefix$storageId';
+  // Keep the storage ID stable for import journals and custody snapshots.
+  // Canonical application scopes use one tag per ID, with the same external
+  // envelope as new message histories. Read both generations indefinitely.
+  String _address(String storageId) {
+    final key = _auxStorageKey;
+    if (key is! SecretKeyData ||
+        (_scopeToken?.length != 16 && _scopeToken != 'primary')) {
+      return '$_keyPrefix$storageId';
+    }
+    final mac = crypto.Hmac(crypto.sha256, key.bytes).convert(
+        utf8.encode('layergram-aux-address-v2|$_scopeToken|$storageId'));
+    return 'm|${base64Url.encode(mac.bytes.sublist(0, 12))}|$storageId';
+  }
+
+  String _scopedKey(String storageId) {
+    final current = _address(storageId);
+    final old = '$_keyPrefix$storageId';
+    if (old != current && _box.containsKey(old)) {
+      if (_box.containsKey(current)) {
+        throw StateError('Conflicting auxiliary records');
+      }
+      return old;
+    }
+    return current;
+  }
+
   bool _isScopedKey(Object? key) =>
-      key is String && _hasScope && key.startsWith(_keyPrefix);
+      key is String &&
+      _hasScope &&
+      (key.startsWith(_keyPrefix) ||
+          (key.length == 42 &&
+              key.startsWith('m|') &&
+              (_scopeToken!.length == 16 || _scopeToken == 'primary') &&
+              key == _address(key.substring(19))));
+
+  /// Only for the app-owned legacy FS repository. Custody and v3 repositories
+  /// borrow keys whose lifetime is managed by their own session scopes.
+  void releaseOwnedContext() {
+    final key = _auxStorageKey;
+    setActiveContext(scopeToken: null, auxStorageKey: null);
+    key?.destroy();
+  }
 
   /// Sets the active identity context.
   ///
@@ -121,12 +161,17 @@ class AuxRecordRepository {
     required Map<String, dynamic> payload,
   }) async {
     _assertScope();
+    final scope = _scopeToken!;
+    final key = _auxStorageKey!;
     final (:recordId, :encryptedRecord) = await AuxRecordCipher.encrypt(
       payload: payload,
       auxStorageKey: _auxStorageKey!,
     );
+    _assertSameContext(scope, key);
     final storageId = _newOpaqueStorageId();
-    await _box.put(_scopedKey(storageId), {
+    final address = _scopedKey(storageId);
+    if (_box.containsKey(address)) throw StateError('Auxiliary ID collision');
+    await _box.put(address, {
       'encryptedRecord': encryptedRecord,
     });
     return (storageId: storageId, recordId: recordId);
@@ -258,8 +303,13 @@ class AuxRecordRepository {
       return null;
     }
     try {
-      final sealed = await historical.findDeletedEncryptedRecord(path, location,
+      final previous = '$_keyPrefix$storageId';
+      var sealed = await historical.findDeletedEncryptedRecord(path, location,
           diagnosticStage: diagnosticStage);
+      if (sealed == null && previous != location) {
+        sealed = await historical.findDeletedEncryptedRecord(path, previous,
+            diagnosticStage: diagnosticStage);
+      }
       if (sealed == null) return null;
       final clear = await AuxRecordCipher.decrypt(
         encryptedRecord: sealed,
@@ -291,7 +341,7 @@ class AuxRecordRepository {
             : AuxRecordCipher.extractRecordId(encryptedRecord) ??
                 raw['_rid'] as String?;
         if (recordId != null && recordId.isNotEmpty) {
-          final storageId = (key as String).substring(_keyPrefix.length);
+          final storageId = (key as String).split('|').last;
           result[storageId] = recordId;
         }
       }

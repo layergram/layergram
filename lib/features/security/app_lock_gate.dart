@@ -50,7 +50,7 @@ final class AppLockGate extends StatelessWidget {
         if (blocked)
           Positioned.fill(
             child: ColoredBox(
-              color: Theme.of(context).scaffoldBackgroundColor,
+              color: Theme.of(context).colorScheme.surface,
               child: lockStateReady
                   ? Navigator(
                       key: lockNavigatorKey,

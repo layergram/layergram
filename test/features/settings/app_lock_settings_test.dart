@@ -1,3 +1,4 @@
+import 'package:layergram/features/settings/widgets/cover_length_limit_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +51,24 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('last cover limit reachable on a short landscape screen',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(568, 320));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: CoverLengthLimitSelector()))));
+    await tester.tap(find.byType(CoverLengthLimitSelector));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('1000'));
+    await tester.pumpAndSettle();
+    expect(find.text('1000').hitTestable(), findsOneWidget);
+    Navigator.of(tester.element(find.text('1000'))).pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('hides biometric preference until app lock is active',
       (tester) async {

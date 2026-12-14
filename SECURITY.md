@@ -83,3 +83,11 @@ This policy covers vulnerabilities affecting the public Layergram repository, in
 - Official release and distribution artifacts produced from this repository
 
 General product questions and non-security bugs should go through the normal public repository channels.
+
+## Reporting image issues
+
+For an [image protocol](specs/IMAGE_CARRIERS_V3.md) report, include client
+versions, carrier type, lens, session state, transfer transformations and
+whether a duplicate was displayed. Use synthetic inputs. Never provide
+recovery words, attachment descriptors, private pictures or real chat
+archives. Follow the private reporting process above.

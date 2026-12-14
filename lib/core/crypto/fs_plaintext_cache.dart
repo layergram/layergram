@@ -40,6 +40,12 @@ class FsPlaintextCache {
   }) : _clock = clock ?? const _DefaultPlaintextClock();
 
   final FsClock _clock;
+  bool _locked = false;
+
+  void setLocked(bool locked) {
+    _locked = locked;
+    if (locked) wipe();
+  }
 
   /// Maximum number of cached entries (LRU eviction).
   final int maxEntries;
@@ -54,6 +60,7 @@ class FsPlaintextCache {
   ///
   /// If the cache is at capacity, evicts the least-recently-used entry.
   void put(String messageKey, String plaintext) {
+    if (_locked) return;
     final now = _clock.nowSeconds();
     _entries[messageKey] = _CacheEntry(plaintext, now, now);
     _evict();

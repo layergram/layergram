@@ -36,8 +36,10 @@ import 'features/security/unlock_view.dart';
 import 'features/security/app_lock_gate.dart';
 import 'features/shell/app_shell.dart';
 import 'features/system_keyboard/system_keyboard_app_service.dart';
+import 'features/system_keyboard/keyboard_photo_request.dart';
 import 'l10n/app_strings.dart';
 import 'theme/app_theme.dart';
+import 'ui/adaptive_layout.dart';
 import 'ui/layergram_background.dart';
 import 'ui/privacy_shield_overlay.dart';
 import 'utils/app_platform.dart';
@@ -168,6 +170,7 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
     // Initialized exactly once here and disposed exactly once below. In
     // ordinary builds this only configures the native component off.
     _systemKeyboard = ref.read(systemKeyboardAppServiceProvider);
+    _systemKeyboard.addListener(_scheduleKeyboardPhoto);
     unawaited(_systemKeyboard.start());
     WidgetsBinding.instance.addObserver(this);
     _lockStateFuture = _loadLockState();
@@ -673,8 +676,61 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
       if (!ref.read(appNeedsUnlockProvider)) {
         await _loadPersistedFsState();
       }
+      if (nextId != null) _scheduleKeyboardPhoto();
       return identity;
     });
+  }
+
+  bool _checkingKeyboardPhoto = false;
+
+  void _scheduleKeyboardPhoto() {
+    if (!mounted || !_systemKeyboard.isEnabled) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_checkKeyboardPhoto());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _checkKeyboardPhoto() async {
+    if (_checkingKeyboardPhoto ||
+        !_mayStartExternalIngress() ||
+        !_systemKeyboard.isEnabled ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _checkingKeyboardPhoto = true;
+    try {
+      final owner = ref.read(activeIdentityIdProvider);
+      if (owner == null) return;
+      final lockToken = ref.read(appLockRequestTokenProvider);
+      final identityToken = ref.read(identityReloadTokenProvider);
+      bool current() =>
+          _mayStartExternalIngress() &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          _systemKeyboard.isEnabled &&
+          ref.read(protocolV3MessagingEnabledProvider) &&
+          !ref.read(passphraseProvider).isActive &&
+          ref.read(activeIdentityIdProvider) == owner &&
+          ref.read(appLockRequestTokenProvider) == lockToken &&
+          ref.read(identityReloadTokenProvider) == identityToken;
+      final request = await KeyboardPhotoRequest.take();
+      if (request == null || !current()) return;
+      final tag = await ref.read(originalKeyTagProvider.future);
+      if (!current() || tag == null || tag.isEmpty) return;
+      final repository = ref.read(identitiesRepositoryProvider);
+      await repository.waitForReadyContext();
+      if (!current()) return;
+      final contact = request.resolve(await repository.watchRemote().first);
+      if (!current() || contact == null) return;
+      _navKey.currentState?.push(MaterialPageRoute<void>(
+        builder: (_) =>
+            ChatView(contact: contact, keyboardPhoto: request.source),
+      ));
+    } on Object {
+      // A stale request or an unavailable contact can never trigger a picker.
+    } finally {
+      _checkingKeyboardPhoto = false;
+    }
   }
 
   bool _isExternalIngressUnlocked() =>
@@ -801,6 +857,7 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
 
     if (state == AppLifecycleState.resumed) {
       Future.microtask(_loadPendingSharedText);
+      _scheduleKeyboardPhoto();
       if (!ref.read(appNeedsUnlockProvider)) {
         unawaited(ref.read(homeControllerProvider).warmSessionDisplayKeys());
       }
@@ -831,6 +888,7 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
     _opaqueSharedMediaBatches.clear();
     _passphraseTimeoutController.dispose();
     _appLockIdleController.dispose();
+    _systemKeyboard.removeListener(_scheduleKeyboardPhoto);
     _systemKeyboard.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -891,17 +949,19 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
             child: PrivacyShieldGate(
               visible: screenProtectionEnabled &&
                   (privacyShieldVisible || isInactive),
-              child: AppLockGate(
-                lockStateReady: lockStateReady && !_lockRequested,
-                needsUnlock: needsUnlock,
-                lockNavigatorKey: _lockNavKey,
-                unlockBuilder: (_) => UnlockView(
-                  onUnlocked: () {
-                    ref.read(appNeedsUnlockProvider.notifier).state = false;
-                  },
-                ),
-                child: LayergramBackground(
-                  child: child ?? const SizedBox(),
+              child: FoldViewport(
+                child: AppLockGate(
+                  lockStateReady: lockStateReady && !_lockRequested,
+                  needsUnlock: needsUnlock,
+                  lockNavigatorKey: _lockNavKey,
+                  unlockBuilder: (_) => UnlockView(
+                    onUnlocked: () {
+                      ref.read(appNeedsUnlockProvider.notifier).state = false;
+                    },
+                  ),
+                  child: LayergramBackground(
+                    child: child ?? const SizedBox(),
+                  ),
                 ),
               ),
             ),

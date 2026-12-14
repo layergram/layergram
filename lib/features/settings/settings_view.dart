@@ -54,8 +54,7 @@ class SettingsView extends ConsumerWidget {
     final sessionDecryptionCacheService =
         ref.read(sessionDecryptionCacheServiceProvider);
     final isPassphraseActive = ref.watch(isPassphraseActiveProvider);
-    final systemKeyboardActive =
-        ref.watch(systemKeyboardFeatureActiveProvider);
+    final systemKeyboardActive = ref.watch(systemKeyboardFeatureActiveProvider);
     final hasPremiumSettings = caps.backup.isAvailable ||
         caps.coverGenerator.isAvailable ||
         caps.identity.isAvailable;
@@ -68,9 +67,11 @@ class SettingsView extends ConsumerWidget {
         title: Text(t(context, 'settings')),
         actions: const [PassphraseButton(), SizedBox(width: 8)],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-        children: [
+      body: SafeArea(child: LayoutBuilder(builder: (context, bounds) {
+        final wide = bounds.maxWidth >=
+            680 *
+                (MediaQuery.textScalerOf(context).scale(16) / 16).clamp(1, 1.6);
+        final protection = <Widget>[
           SettingsSection(
             key: const ValueKey('settings-section-security'),
             title: t(context, 'security'),
@@ -137,7 +138,10 @@ class SettingsView extends ConsumerWidget {
               ),
             ],
           ),
+        ];
+        final preferences = <Widget>[
           SettingsSection(
+            isFirst: wide,
             key: const ValueKey('settings-section-messaging'),
             title: t(context, 'settingsSectionMessaging'),
             icon: Icons.chat_bubble_outline,
@@ -241,8 +245,18 @@ class SettingsView extends ConsumerWidget {
             isDanger: true,
             children: const [DataResetSection()],
           ),
-        ],
-      ),
+        ];
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+          child: wide
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: Column(children: protection)),
+                  const SizedBox(width: 16),
+                  Expanded(child: Column(children: preferences)),
+                ])
+              : Column(children: [...protection, ...preferences]),
+        );
+      })),
     );
   }
 }

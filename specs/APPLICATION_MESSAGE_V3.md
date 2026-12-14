@@ -18,7 +18,7 @@ The fixed header is 144 bytes:
 |---:|---:|---|---|
 | 0 | 3 | magic | ASCII `AP3` |
 | 3 | 1 | format | `0x01` |
-| 4 | 1 | flags | bit 0 delete-after-read; bit 1 backup-excluded |
+| 4 | 1 | flags | bit 0 delete-after-read, bit 1 backup-excluded, bit 2 also sent identity-only, bit 3 full-resolution image manifest |
 | 5 | 1 | display-name length | 0–32 UTF-8 bytes |
 | 6 | 2 | reserved | zero |
 | 8 | 4 | total length | exact encoded length |
@@ -39,6 +39,14 @@ The identity digests are application-level recipient/sender bindings in
 addition to the authenticated session and routing bindings. A correctly
 authenticated payload for a different local identity is committed to advance
 the ratchet safely but is never exposed as user content.
+
+## Image extension
+
+Bit 3 and the reserved `LG-image-3:` descriptor must agree in both directions.
+A reduced JPEG is encoded using `LG-photo-1:` without bit 3. Treat both as
+image messages in the image import path. Never expose a descriptor as text.
+See [image carriers](IMAGE_CARRIERS_V3.md) for body authentication, size
+limits, bootstrap suites, delivery and replay checks.
 
 ## Multi-device delivery policy
 

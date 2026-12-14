@@ -158,11 +158,10 @@ class SeedService {
   }
 
   Uint8List mnemonicToSeed(String mnemonic, {String passphrase = ''}) {
-    final seedHex = bip39.mnemonicToSeedHex(
+    return bip39.mnemonicToSeed(
       mnemonic.trim(),
       passphrase: passphrase,
     );
-    return Uint8List.fromList(_hexToBytes(seedHex));
   }
 
   Future<Uint8List> deriveIdentityPrivateKey(
@@ -219,7 +218,11 @@ class SeedService {
       nonce: utf8.encode(derivationSalt),
       info: utf8.encode(purpose.v2Info),
     );
-    return Uint8List.fromList(await derived.extractBytes());
+    try {
+      return Uint8List.fromList(await derived.extractBytes());
+    } finally {
+      derived.destroy();
+    }
   }
 
   /// Derives only the X25519 seed used by a v3 hybrid identity.
@@ -255,21 +258,29 @@ class SeedService {
     Uint8List seed, {
     IdentityDerivationPurpose purpose = IdentityDerivationPurpose.identity,
   }) async {
-    final x25519Seed = await derivePrivateKeyV3(seed, purpose: purpose);
-    final mlKemSeed = await deriveMlKem768KeyGenerationSeedV3(
-      seed,
-      purpose: purpose,
-    );
-    final localStorageRoot = await _deriveV3(
-      seed,
-      outputLength: 32,
-      info: purpose.v3LocalStorageInfo,
-    );
-    return V3IdentityKeySeeds(
-      x25519Seed: x25519Seed,
-      mlKem768KeyGenerationSeed: mlKemSeed,
-      localStorageRoot: localStorageRoot,
-    );
+    Uint8List? x25519Seed, mlKemSeed, localStorageRoot;
+    try {
+      x25519Seed = await derivePrivateKeyV3(seed, purpose: purpose);
+      mlKemSeed = await deriveMlKem768KeyGenerationSeedV3(
+        seed,
+        purpose: purpose,
+      );
+      localStorageRoot = await _deriveV3(
+        seed,
+        outputLength: 32,
+        info: purpose.v3LocalStorageInfo,
+      );
+      return V3IdentityKeySeeds(
+        x25519Seed: x25519Seed,
+        mlKem768KeyGenerationSeed: mlKemSeed,
+        localStorageRoot: localStorageRoot,
+      );
+    } finally {
+      // V3IdentityKeySeeds owns copies. Erase intermediates on failure too.
+      x25519Seed?.fillRange(0, x25519Seed.length, 0);
+      mlKemSeed?.fillRange(0, mlKemSeed.length, 0);
+      localStorageRoot?.fillRange(0, localStorageRoot.length, 0);
+    }
   }
 
   Future<Uint8List> _deriveV3(
@@ -283,14 +294,10 @@ class SeedService {
       nonce: utf8.encode(v3DerivationSalt),
       info: utf8.encode(info),
     );
-    return Uint8List.fromList(await derived.extractBytes());
-  }
-
-  List<int> _hexToBytes(String hex) {
-    final out = <int>[];
-    for (var i = 0; i < hex.length; i += 2) {
-      out.add(int.parse(hex.substring(i, i + 2), radix: 16));
+    try {
+      return Uint8List.fromList(await derived.extractBytes());
+    } finally {
+      derived.destroy();
     }
-    return out;
   }
 }

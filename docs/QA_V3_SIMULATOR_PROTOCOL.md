@@ -126,3 +126,9 @@ substitute for screenshot pixels,
 Face ID system prompts, a transport app's paste confirmation or visible
 single-touch delivery. Always restore the intended test application build if
 the installed validation app was explicitly reused for the crypto fixture.
+
+## Physical companion checks
+
+For every release candidate also run the [four camera transfers](../tool/qa/TRANSPORT_FIXTURES.md#physical-camera-round-trips-before-release).
+A simulated file selection does not qualify as a physical camera test. Record
+external transport results separately from direct bridge tests.

@@ -37,12 +37,14 @@ Future<bool?> showContactVerificationCeremony(
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: 880),
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) {
+    builder: (sheetContext) {
       return DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.85,
+        initialChildSize:
+            MediaQuery.sizeOf(sheetContext).height < 500 ? .95 : .85,
         maxChildSize: 0.95,
         minChildSize: 0.5,
         builder: (ctx, scrollCtrl) {
@@ -166,6 +168,7 @@ class _ContactVerificationViewState
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
+          scrollable: true,
           title: Text(t(dialogContext, 'verifyContactMismatchTitle')),
           content: Text(t(dialogContext, 'verifyContactMismatchBody')),
           actions: [
@@ -199,20 +202,29 @@ class _ContactVerificationViewState
             );
           }
           if (snapshot.hasError || snapshot.data == null) {
-            return Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                t(context, 'verifyContactTitle'),
-                style: theme.textTheme.titleLarge,
-              ),
-            );
+            return ListView(
+                controller: widget.scrollController,
+                padding: const EdgeInsets.all(24),
+                children: [
+                  Text(t(context, 'verifyContactTitle'),
+                      style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                      icon: const Icon(Icons.refresh),
+                      label: Text(t(context, 'retry')),
+                      onPressed: () =>
+                          setState(() => _beginCodeLoad(widget.contact))),
+                ]);
           }
 
           final code = snapshot.data!;
-          return ListView(
-            controller: widget.scrollController,
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-            children: [
+          return LayoutBuilder(builder: (context, bounds) {
+            final side = bounds.maxWidth >=
+                560 *
+                    (MediaQuery.textScalerOf(context).scale(16) / 16)
+                        .clamp(1, 1.5);
+            final intro =
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
                 t(context, 'verifyContactTitle'),
                 style: theme.textTheme.titleLarge,
@@ -226,7 +238,8 @@ class _ContactVerificationViewState
                 ),
                 style: theme.textTheme.bodyMedium,
               ),
-              const SizedBox(height: 24),
+            ]);
+            final codes = Column(children: [
               _CodeCard(
                 label: t(context, 'verifyContactDigitsLabel'),
                 value: _formatDigits(code.digits),
@@ -239,7 +252,8 @@ class _ContactVerificationViewState
                 isMonospace: false,
                 isLarge: true,
               ),
-              const SizedBox(height: 24),
+            ]);
+            final buttons = Column(children: [
               FilledButton.icon(
                 onPressed: _verificationInProgress ? null : _confirmMatch,
                 icon: const Icon(Icons.check_circle_outline),
@@ -250,15 +264,40 @@ class _ContactVerificationViewState
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: _rejectMatch,
+                onPressed: _verificationInProgress ? null : _rejectMatch,
                 icon: const Icon(Icons.report_gmailerrorred_outlined),
                 label: Text(t(context, 'verifyContactDoNotMatch')),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
                 ),
               ),
-            ],
-          );
+            ]);
+            return SingleChildScrollView(
+                controller: widget.scrollController,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                child: Column(children: [
+                  if (side)
+                    Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: codes),
+                          const SizedBox(width: 16),
+                          Expanded(
+                              child: Column(children: [
+                            intro,
+                            const SizedBox(height: 16),
+                            buttons
+                          ])),
+                        ])
+                  else ...[
+                    intro,
+                    const SizedBox(height: 16),
+                    codes,
+                    const SizedBox(height: 16),
+                    buttons
+                  ],
+                ]));
+          });
         },
       ),
     );
@@ -310,7 +349,7 @@ class _CodeCard extends StatelessWidget {
       elevation: 0,
       color: theme.colorScheme.surfaceContainerHighest,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -323,11 +362,15 @@ class _CodeCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Center(
-              child: SelectableText(
-                value,
-                style: valueStyle,
-                textAlign: TextAlign.center,
-              ),
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SelectableText(
+                    value,
+                    textDirection: TextDirection.ltr,
+                    maxLines: 1,
+                    style: valueStyle,
+                    textAlign: TextAlign.center,
+                  )),
             ),
           ],
         ),

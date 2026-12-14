@@ -161,6 +161,12 @@ verify public identities again. See
 
 **Passphrase-Derived Identities.** A passphrase may derive an alternative Layergram identity from the same recovery phrase. Layergram does not persist passphrase-derived identities as local profile entries. When a passphrase is not active, the derived identity key material is not present in memory and any related local records remain opaque encrypted data.
 
+**Local message history.** New message addresses use a separate HMAC key derived from installation routing material and the effective message key. New production auxiliary records also use per-record tags under the active auxiliary key. A database copy alone no longer shows one repeated owner prefix for these writes. Text and image histories share randomized padding and the same size ranges as auxiliary envelopes. Before splitting a large history, Layergram rounds up its total encrypted length in steps of 32 KiB to 1 MiB, then adds randomized padding. This reduces the precision of size estimates at the cost of extra storage and write traffic. Large histories use an encrypted index and a sequence of ciphertext blocks authenticated together with AES-GCM. A missing or altered block under an authentic index prevents opening that history. Removing or rolling back an entire index can still hide or revert history.
+
+Existing sealed histories are read in place. The next normal rewrite upgrades only the accessible history. Older clients cannot read the new routing format. Removing an identity while retaining messages can leave genuine encrypted records behind. This operation still destroys ratchet state and strips cached plaintext in known contexts. Keeping the database does not guarantee recovery of past messages after identity deletion. Deleting history requires a live context lease and removes only authenticated message histories of the unlocked context. V3 marks projected messages deleted before collection. Replay protection, protocol journals and pending deliveries have separate lifetimes. Only an explicit installation reset clears all local database boxes, including locked histories. This does not erase external copies.
+
+**What an observer can infer.** Counts, aggregate volume, write timing, old Hive frames, auxiliary prefixes, backups and transport artifacts may still suggest activity or large attachments. Someone with the installation secret and owner identifier can still group older owner-routed records until each history is rewritten. Those credentials alone no longer compute the address tags of new passphrase histories. A passphrase guess can be checked against authenticated ciphertext. These measures give no guarantee that a locked identity is indistinguishable from an earlier deleted identity or that a shared image is undetectable.
+
 **Local Auxiliary State.** Forward Secrecy state, passphrase-specific security settings, and related protocol state may be stored as encrypted auxiliary records inside the local encrypted archive area. These records are padded and externally shaped like other encrypted archive records. Their semantic type is only visible after successful decryption in the correct identity context; new records do not expose cleartext aux markers.
 
 **Limitations.** Layergram does not protect against a compromised device, malware, keyloggers, screenshots, clipboard leakage, operating-system backups, or seizure while an identity is actively unlocked. Layergram protects message content, not metadata exposed to the external transport application. Forward Secrecy reduces the value of a future long-term key compromise but does not protect plaintext that is decrypted and cached while an identity is unlocked, nor does it claim perfect zeroization of secrets in a managed runtime (see [specs/FORWARD_SECRECY.md](specs/FORWARD_SECRECY.md) → "Secure memory handling limitations").
@@ -201,3 +207,14 @@ details below apply only to earlier releases and retained historical data.
 ## Reporting security issues
 
 Please follow the instructions in `SECURITY.md`. Reports that intersect the items in **"What Layergram does not protect against"** above are welcome as feedback but are expected to be out-of-scope as vulnerabilities unless they represent a regression from the documented protections.
+
+## Encrypted photos and visible covers
+
+Treat the transport and any visible cover as public. A cover can be replaced
+or compared with a known original. A grid is recognizable. Neither supplies
+deniability, authenticates the visible image or hides transfer timing, size or
+participants. A service can strip, resize, reject or duplicate a file. Compare
+the authenticated contents only. Screenshots, file pickers, the original
+source, recipient devices and retained copies remain separate exposure paths.
+See the [image specification](specs/IMAGE_CARRIERS_V3.md) for the distinction
+between initial message protection and a ratcheted session.

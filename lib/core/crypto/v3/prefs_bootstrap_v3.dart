@@ -89,7 +89,15 @@ abstract final class V3PreFsCarrierBudget {
 /// envelope can never be confused with an established LMF v3 frame.
 abstract final class V3PreFsTransport {
   static const int maxArmoredCarrierCharacters = 6000;
+  static const _imageLimit =
+      3 + 4 * ((V3PreFsEnvelopeCodec.maxImageEnvelope + 2) ~/ 3);
   static String encodeText(Uint8List envelope) {
+    if (V3PreFsEnvelopeCodec.isImage(envelope)) {
+      if (envelope.length > V3PreFsEnvelopeCodec.maxImageEnvelope) {
+        throw const FormatException();
+      }
+      return 'i1.${base64UrlEncode(envelope)}';
+    }
     final value = '${V3PreFsCarrierBudget.tokenPrefix}'
         '${base64UrlEncode(envelope).replaceAll('=', '')}';
     if (value.length > maxArmoredCarrierCharacters) {
@@ -134,6 +142,14 @@ abstract final class V3PreFsTransport {
 
   static Uint8List decodeText(String value) {
     final normalized = value.trim();
+    if (normalized.startsWith('i1.') && normalized.length <= _imageLimit) {
+      final bytes = base64Url.decode(normalized.substring(3));
+      if (!V3PreFsEnvelopeCodec.isImage(bytes) ||
+          encodeText(bytes) != normalized) {
+        throw const FormatException();
+      }
+      return bytes;
+    }
     if (!normalized.startsWith(V3PreFsCarrierBudget.tokenPrefix) ||
         normalized.length > maxArmoredCarrierCharacters) {
       throw const FormatException('Invalid Layergram preFs text part');
@@ -183,6 +199,7 @@ abstract final class V3PreFsTransport {
   }
 
   static bool isTextPart(String value) =>
+      value.trim().startsWith('i1.') ||
       value.trim().startsWith(V3PreFsCarrierBudget.tokenPrefix);
 
   static bool isLinkPart(String value) => value.trim().startsWith(
@@ -217,6 +234,7 @@ abstract final class V3PreFsTransport {
     }
     if (bytes.isEmpty ||
         bytes.length > V3PreFsEnvelopeCodec.maxEncodedBytes ||
+        V3PreFsEnvelopeCodec.isImage(bytes) ||
         !V3PreFsEnvelopeCodec.hasMagic(bytes)) {
       throw const FormatException('Invalid Layergram preFs envelope');
     }

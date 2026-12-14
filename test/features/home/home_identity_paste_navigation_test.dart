@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,10 +18,13 @@ import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/messages_repository.dart';
 import 'package:layergram/core/storage/secure_storage.dart';
 import 'package:layergram/core/utils/clipboard_service.dart';
+import 'package:layergram/features/home/chat_view.dart';
 import 'package:layergram/features/identities/add_identity_view.dart';
 import 'package:layergram/features/identities/identities_controller.dart';
 import 'package:layergram/features/shell/app_shell.dart';
 import 'package:layergram/l10n/app_strings.dart';
+import 'package:layergram/theme/app_theme.dart';
+import 'package:layergram/ui/adaptive_layout.dart';
 
 class _InMemorySecureStorageService extends SecureStorageService {
   final Map<String, String> _values = <String, String>{};
@@ -150,6 +154,123 @@ void main() {
     await Hive.box<Map>(LocalDatabase.identitiesBoxName).clear();
     await Hive.box<Map>(LocalDatabase.messagesBoxName).clear();
     await Hive.box<Map>(LocalDatabase.chatMetaBoxName).clear();
+  });
+
+  testWidgets('empty inbox opens contact creation on a narrow cover screen',
+      (tester) async {
+    final contacts = _FakeIdentitiesRepository();
+    addTearDown(contacts.dispose);
+    await _pumpShell(tester,
+        clipboardText: '',
+        identitiesRepository: contacts,
+        size: const Size(320, 568));
+    await tester.tap(find.byIcon(Icons.person_add_alt_1).first);
+    await _pumpNavigation(tester);
+    expect(find.byType(AddIdentityView), findsOneWidget);
+  });
+
+  testWidgets('search survives rotation, narrow windows and large text',
+      (tester) async {
+    final contacts = _FakeIdentitiesRepository();
+    addTearDown(contacts.dispose);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    await _pumpShell(tester,
+        clipboardText: '',
+        identitiesRepository: contacts,
+        size: const Size(320, 568));
+    await tester.enterText(find.byType(TextField), 'Ada');
+    for (final size in const [
+      Size(568, 320),
+      Size(844, 390),
+      Size(390, 844),
+      Size(360, 800),
+      Size(466, 678),
+      Size(678, 466),
+      Size(669, 951),
+      Size(951, 669),
+      Size(720, 720),
+      Size(768, 1024),
+      Size(1024, 768),
+      Size(1366, 768),
+      Size(1920, 1080),
+      Size(320, 568),
+    ]) {
+      tester.view.physicalSize = size;
+      await _pumpNavigation(tester);
+      expect(tester.takeException(), isNull, reason: '$size');
+      expect(find.text('Ada'), findsOneWidget);
+      expect(
+          find.byType(
+              size.width >= 720 || (size.height < 500 && size.width >= 500)
+                  ? NavigationRail
+                  : NavigationBar),
+          findsOneWidget);
+    }
+  });
+
+  testWidgets('open chat keeps draft through hinge, flat display and tabletop',
+      (tester) async {
+    const contact = RemoteIdentity(
+        identityId: 'ada',
+        publicKeyBase64: 'test',
+        fingerprint: 'AA-BB',
+        displayName: 'Ada',
+        verified: true);
+    final contacts = _FakeIdentitiesRepository([contact]);
+    addTearDown(contacts.dispose);
+    addTearDown(tester.view.resetDisplayFeatures);
+    addTearDown(tester.view.resetViewInsets);
+    await _pumpShell(tester,
+        clipboardText: '',
+        identitiesRepository: contacts,
+        size: const Size(390, 844),
+        messages: const [
+          MessageRecord(
+              id: '1',
+              senderId: 'ada',
+              recipientId: 'local-owner',
+              direction: 'incoming',
+              timestamp: 1),
+        ]);
+    await tester.tap(find.text('Ada'));
+    await _pumpNavigation(tester);
+    await tester.enterText(find.byType(TextField).last, 'Draft');
+    tester.view.physicalSize = const Size(840, 800);
+    for (final feature in const [
+      DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 0, 800),
+          type: DisplayFeatureType.fold,
+          state: DisplayFeatureState.postureFlat),
+      DisplayFeature(
+          bounds: Rect.fromLTWH(410, 0, 20, 800),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureHalfOpened),
+      DisplayFeature(
+          bounds: Rect.fromLTWH(0, 400, 840, 0),
+          type: DisplayFeatureType.fold,
+          state: DisplayFeatureState.postureHalfOpened),
+    ]) {
+      tester.view.displayFeatures = [feature];
+      await _pumpNavigation(tester);
+      final chat = find.byType(ChatView);
+      expect(tester.takeException(), isNull);
+      expect(chat, findsOneWidget);
+      expect(tester.widget<ChatView>(chat).embedded,
+          feature.state == DisplayFeatureState.postureFlat);
+      expect(find.text('Draft'), findsOneWidget);
+      if (feature.state == DisplayFeatureState.postureHalfOpened) {
+        final rect = tester.getRect(chat);
+        expect(
+            rect.right <= feature.bounds.left ||
+                rect.bottom <= feature.bounds.top,
+            isTrue);
+      }
+    }
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await _pumpNavigation(tester);
+    expect(tester.getRect(find.byType(ChatView)).height, 400);
+    expect(find.text('Draft'), findsOneWidget);
   });
 
   testWidgets(
@@ -328,7 +449,8 @@ Future<void> _pumpShell(
         ),
       ],
       child: MaterialApp(
-        theme: ThemeData(useMaterial3: true),
+        theme: AppTheme.light(),
+        builder: (_, child) => FoldViewport(child: child!),
         home: const AppShell(),
       ),
     ),

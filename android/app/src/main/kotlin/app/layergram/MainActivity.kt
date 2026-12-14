@@ -10,6 +10,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+  private val photoCamera = PrivatePhotoCamera(this)
   private val screenProtectionChannelName = "layergram/screen_protection"
   private val qrBrightnessChannelName = "layergram/screen_brightness"
   private val systemKeyboardChannelName = SystemKeyboardBroker.CHANNEL_NAME
@@ -30,6 +31,7 @@ class MainActivity : FlutterActivity() {
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+    photoCamera.attach(flutterEngine.dartExecutor.binaryMessenger)
     KeyboardAutonomousHost.initialize(applicationContext)
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "layergram/keyboard_custody")
       .setMethodCallHandler { call, result -> KeyboardAutonomousHost.handleCustody(call, result) }
@@ -77,8 +79,20 @@ class MainActivity : FlutterActivity() {
   }
 
   override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+    photoCamera.detach()
     SystemKeyboardBroker.unbindEngine(flutterEngine)
     super.cleanUpFlutterEngine(flutterEngine)
+  }
+
+  override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+    if (!photoCamera.onPermissionResult(code)) {
+      super.onRequestPermissionsResult(code, permissions, results)
+    }
+  }
+
+  override fun onStop() {
+    photoCamera.cancelPreview()
+    super.onStop()
   }
 
   override fun onPause() {
@@ -168,6 +182,7 @@ class MainActivity : FlutterActivity() {
   }
 
   private fun applyWindowScreenProtection(enabled: Boolean) {
+    photoCamera.setProtection(enabled)
     if (enabled) {
       window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     } else {

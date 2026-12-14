@@ -19,8 +19,17 @@ class LocalDatabase {
   static const String messagesBoxName = 'layergram_messages';
   static const String chatMetaBoxName = 'layergram_chat_meta';
 
+  // Installation-wide UI flags, deliberately separate from identities,
+  // message backups and the reset of account data.
+  static const hintsBoxName = 'layergram_ui_hints';
+
   static Future<void> init() async {
     await Hive.initFlutter();
+    try {
+      await Hive.openBox<bool>(hintsBoxName);
+    } catch (_) {
+      // A damaged optional hint store must never prevent startup.
+    }
     if (!Hive.isBoxOpen(identitiesBoxName)) {
       await Hive.openBox<Map>(identitiesBoxName);
     }

@@ -113,6 +113,52 @@ final class ScreenPrivacyShield {
   }
 }
 
+/// Keep both protection modes, platform views and the camera on the same
+/// side of an active iPhone Duo division. The root shield still fills the scene.
+private final class SceneViewport: UIView {
+  let panel = UIView()
+  private var right: NSLayoutConstraint!
+  private var bottom: NSLayoutConstraint!
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .systemBackground
+    panel.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(panel)
+    right = panel.rightAnchor.constraint(equalTo: rightAnchor)
+    bottom = panel.bottomAnchor.constraint(equalTo: bottomAnchor)
+    NSLayoutConstraint.activate([
+      panel.leftAnchor.constraint(equalTo: leftAnchor),
+      panel.topAnchor.constraint(equalTo: topAnchor), right, bottom
+    ])
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func updateConstraints() {
+    var trailing: CGFloat = 0
+    var lower: CGFloat = 0
+    // UIKit tracks this read and invalidates constraints on posture changes
+    // even if the outer bounds of the scene do not change.
+    #if compiler(>=6.4.1)
+    if #available(iOS 27.1, *), let fold = reservedRegions(kind: .division).first?.frame {
+      if fold.height > fold.width && fold.minX > 0 && fold.minX < bounds.width {
+        trailing = fold.minX - bounds.width
+      } else if fold.width > fold.height && fold.minY > 0 && fold.minY < bounds.height {
+        lower = fold.minY - bounds.height
+      }
+    }
+    #endif
+    if right.constant != trailing { right.constant = trailing }
+    if bottom.constant != lower { bottom.constant = lower }
+    super.updateConstraints()
+  }
+
+  override var bounds: CGRect {
+    didSet { if oldValue.size != bounds.size { setNeedsUpdateConstraints() } }
+  }
+}
+
 private final class ScreenProtectedHostingViewController: UIViewController {
   let contentViewController: UIViewController
 
@@ -132,18 +178,34 @@ private final class ScreenProtectedHostingViewController: UIViewController {
     nil
   }
 
+  private let viewport = SceneViewport(frame: .zero)
+
+  var onScreenChange: (() -> Void)?
+  private weak var lastScreen: UIScreen?
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    guard let screen = view.window?.windowScene?.screen, screen !== lastScreen else { return }
+    lastScreen = screen
+    onScreenChange?()
+  }
+
+  override func loadView() {
+    view = viewport
+  }
+
   override func viewDidLoad() {
     super.viewDidLoad()
 
-    view.backgroundColor = .clear
+    let panel = viewport.panel
 
     plainHostView.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(plainHostView)
+    panel.addSubview(plainHostView)
     NSLayoutConstraint.activate([
-      plainHostView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      plainHostView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      plainHostView.topAnchor.constraint(equalTo: view.topAnchor),
-      plainHostView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      plainHostView.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+      plainHostView.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+      plainHostView.topAnchor.constraint(equalTo: panel.topAnchor),
+      plainHostView.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
     ])
 
     secureTextField.translatesAutoresizingMaskIntoConstraints = false
@@ -153,12 +215,12 @@ private final class ScreenProtectedHostingViewController: UIViewController {
     secureTextField.textColor = .clear
     secureTextField.tintColor = .clear
     secureTextField.text = " "
-    view.addSubview(secureTextField)
+    panel.addSubview(secureTextField)
     NSLayoutConstraint.activate([
-      secureTextField.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      secureTextField.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      secureTextField.topAnchor.constraint(equalTo: view.topAnchor),
-      secureTextField.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      secureTextField.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+      secureTextField.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+      secureTextField.topAnchor.constraint(equalTo: panel.topAnchor),
+      secureTextField.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
     ])
 
     view.layoutIfNeeded()
@@ -242,7 +304,9 @@ class SceneDelegate: FlutterSceneDelegate {
   private weak var flutterViewController: FlutterViewController?
   private var protectedRootViewController: ScreenProtectedHostingViewController?
   private var qrBrightnessRequested = false
+  private weak var brightnessScreen: UIScreen?
   private var previousScreenBrightness: CGFloat?
+  private weak var photoCamera: PrivatePhotoCamera?
   private var systemKeyboardHost: SystemKeyboardHost?
 
   override func scene(
@@ -287,7 +351,15 @@ class SceneDelegate: FlutterSceneDelegate {
     updatePrivacyShieldForCurrentState()
   }
 
+  override func sceneDidEnterBackground(_ scene: UIScene) {
+    photoCamera?.cancel()
+    // Hive compaction may replace the file after the initial open.
+    try? Self.excludeDatabaseFromBackup()
+    super.sceneDidEnterBackground(scene)
+  }
+
   override func sceneDidDisconnect(_ scene: UIScene) {
+    photoCamera?.cancel()
     systemKeyboardHost?.disconnect()
     systemKeyboardHost = nil
     restorePreviousScreenBrightness(clearRequest: true)
@@ -319,13 +391,76 @@ class SceneDelegate: FlutterSceneDelegate {
       protectionEnabled: protectionEnabled
     )
     self.protectedRootViewController = protectedRootViewController
+    protectedRootViewController.onScreenChange = { [weak self] in
+      guard let self else { return }
+      if self.qrBrightnessRequested && self.window?.windowScene?.activationState == .foregroundActive {
+        self.applyQrScreenBrightness()
+      }
+      self.updatePrivacyShieldForCurrentState()
+    }
     window.rootViewController = protectedRootViewController
     window.makeKeyAndVisible()
+  }
+
+  private static func excludeDatabaseFromBackup() throws {
+    let manager = FileManager.default
+    let documents = try manager.url(for: .documentDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: false)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    for box in ["layergram_identities", "layergram_messages", "layergram_chat_meta"] {
+      for suffix in ["hive", "hivec", "lock"] {
+        var url = documents.appendingPathComponent("\(box).\(suffix)")
+        guard manager.fileExists(atPath: url.path) else { continue }
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+          throw CocoaError(.fileReadNoPermission)
+        }
+        try url.setResourceValues(values)
+      }
+    }
   }
 
   private func setupMethodChannel() {
     guard let controller = flutterViewController else {
       return
+    }
+
+    let storage = FlutterMethodChannel(
+      name: "layergram/local_storage", binaryMessenger: controller.binaryMessenger)
+    storage.setMethodCallHandler { call, result in
+      guard call.method == "excludeFromBackup" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      do {
+        try Self.excludeDatabaseFromBackup()
+        result(nil)
+      } catch {
+        result(FlutterError(code: "storage_protection", message: nil, details: nil))
+      }
+    }
+
+    let photos = FlutterMethodChannel(
+      name: "layergram/private_photo", binaryMessenger: controller.binaryMessenger)
+    photos.setMethodCallHandler { [weak self, weak controller] call, result in
+      if call.method == "cancel" {
+        self?.photoCamera?.cancel()
+        result(nil)
+        return
+      }
+      guard call.method == "capture" else { result(FlutterMethodNotImplemented); return }
+      guard let self, let controller, self.photoCamera == nil,
+            let host = self.protectedRootViewController,
+            host.contentViewController === controller, controller.view.window != nil else {
+        result(FlutterError(code: "unavailable", message: nil, details: nil))
+        return
+      }
+      let camera = PrivatePhotoCamera()
+      self.photoCamera = camera
+      let label = (call.arguments as? [String: String])?["label"] ?? "Take photo"
+      let switchLabel = (call.arguments as? [String: String])?["switchLabel"] ?? "Switch camera"
+      camera.open(in: controller, label: label, switchLabel: switchLabel, result: result)
     }
 
     let channel = FlutterMethodChannel(
@@ -489,7 +624,6 @@ class SceneDelegate: FlutterSceneDelegate {
   private func setQrDisplayActive(_ active: Bool) {
     if active {
       guard !qrBrightnessRequested else { return }
-      previousScreenBrightness = UIScreen.main.brightness
       qrBrightnessRequested = true
       applyQrScreenBrightness()
     } else {
@@ -498,18 +632,24 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private func applyQrScreenBrightness() {
-    let baseline = previousScreenBrightness ?? UIScreen.main.brightness
-    UIScreen.main.brightness = max(baseline, Self.qrBrightnessFloor)
+    guard let screen = window?.windowScene?.screen else { return }
+    if brightnessScreen !== screen {
+      restorePreviousScreenBrightness(clearRequest: false)
+      brightnessScreen = screen
+      previousScreenBrightness = screen.brightness
+    }
+    screen.brightness = max(previousScreenBrightness ?? screen.brightness, Self.qrBrightnessFloor)
   }
 
   private func restorePreviousScreenBrightness(clearRequest: Bool) {
     if let previousScreenBrightness {
-      UIScreen.main.brightness = previousScreenBrightness
+      brightnessScreen?.brightness = previousScreenBrightness
     }
 
     if clearRequest {
       qrBrightnessRequested = false
       previousScreenBrightness = nil
+      brightnessScreen = nil
     }
   }
 
@@ -528,7 +668,7 @@ class SceneDelegate: FlutterSceneDelegate {
       return
     }
 
-    let isCaptured = window?.screen.isCaptured ?? UIScreen.main.isCaptured
+    let isCaptured = window?.windowScene?.screen.isCaptured ?? true
     let isForegroundActive = window?.windowScene?.activationState == .foregroundActive
     if ScreenPrivacyShield.shouldBeVisible(
       protectionEnabled: protectionEnabled,

@@ -8,16 +8,26 @@ import 'package:hive/hive.dart';
 import 'package:layergram/core/crypto/identity_manager.dart';
 import 'package:layergram/core/crypto/models.dart';
 import 'package:layergram/core/crypto/seed_service.dart';
+import 'package:layergram/core/crypto/sealed_map_cipher.dart';
 import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/local_identity_vault.dart';
 import 'package:layergram/core/storage/local_storage_security_service.dart';
 import 'package:layergram/core/storage/secure_storage.dart';
+import 'package:layergram/core/storage/messages_repository.dart';
 
 class InMemorySecureStorageService extends SecureStorageService {
+  int rootWrites = 0;
+  bool dropIdentity = false;
+  bool rejectWrites = false;
   final Map<String, String> _values = <String, String>{};
 
   @override
   Future<void> write(String key, String value) async {
+    if (rejectWrites) {
+      throw StateError('Secure storage temporarily unavailable');
+    }
+    if (key == 'layergram_db_master_key_v2') rootWrites++;
+    if (key == LocalIdentityVault.storageKey && dropIdentity) return;
     _values[key] = value;
   }
 
@@ -205,6 +215,96 @@ void main() {
           loaded?.derivationAlgorithm, IdentityDerivationVersion.v1.algorithm);
     });
 
+    test('parallel first reads share one root and refuse unknown layouts',
+        () async {
+      await secureStorage.write('layergram_storage_layout_version', '3');
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(secureStorage.rootWrites, 0);
+      await secureStorage.delete('layergram_storage_layout_version');
+      final contexts = await Future.wait(
+          List.generate(8, (_) => storageSecurity.contextForIdentity('same')));
+      expect(secureStorage.rootWrites, 1);
+      expect(contexts.map((c) => c!.scopeToken).toSet(), hasLength(1));
+      for (final c in contexts) {
+        c!.destroy();
+      }
+    });
+
+    test('sealed history survives unavailable and malformed installation keys',
+        () async {
+      await storageSecurity.ensureCurrentLayout();
+      const key = 'layergram_db_master_key_v2';
+      final saved = (await secureStorage.read(key))!;
+      final box = Hive.box<Map>(LocalDatabase.messagesBoxName);
+      await box.put('opaque', {'encryptedRecord': 'preserve'});
+      final before = box.toMap();
+      await secureStorage.delete(key);
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(await secureStorage.read(key), isNull);
+      await secureStorage.write(key, 'AA');
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(await secureStorage.read(key), 'AA');
+      await secureStorage.write(key, saved);
+      await storageSecurity.ensureCurrentLayout();
+      expect(box.toMap(), before);
+    });
+
+    test('missing layout marker preserves sealed history and its routing key',
+        () async {
+      await storageSecurity.ensureCurrentLayout();
+      final key = SecretKey(List.filled(32, 7));
+      Future<MessagesRepository> open() async {
+        final context = (await storageSecurity.contextForIdentity('owner'))!;
+        final repo = MessagesRepository();
+        addTearDown(repo.dispose);
+        await repo.setActiveContext(
+            scopeToken: context.scopeToken,
+            storageKey: key,
+            messageRoutingKey: context.messageRoutingKey);
+        context.destroy();
+        return repo;
+      }
+
+      final repo = await open();
+      await repo.add(const MessageRecord(
+          id: 'keep',
+          senderId: 'one',
+          recipientId: 'two',
+          direction: 'incoming',
+          timestamp: 42,
+          text: 'retained'));
+      final ctx = (await storageSecurity.contextForIdentity('owner'))!;
+      final contacts = Hive.box<Map>(LocalDatabase.identitiesBoxName);
+      final meta = Hive.box<Map>(LocalDatabase.chatMetaBoxName);
+      final contactsId = 'r|${ctx.scopeToken}';
+      final metaId = 't|${ctx.scopeToken}';
+      final contact = {
+        'encryptedRecord': await SealedMapCipher.encrypt(record: {
+          'contacts': ['one']
+        }, key: ctx.contactsKey)
+      };
+      final chat = {
+        'encryptedRecord': await SealedMapCipher.encrypt(
+            record: {'pinned': 42}, key: ctx.chatMetaKey)
+      };
+      await contacts.put(contactsId, contact);
+      await meta.put(metaId, chat);
+      final messages = Hive.box<Map>(LocalDatabase.messagesBoxName);
+      final auxId = 'm|${ctx.scopeToken}|rAAAAAAAAAAAAAAAAAAAAAA';
+      final aux = {...contact, 'a': true, '_rid': 'legacy'};
+      await messages.put(auxId, aux);
+      ctx.destroy();
+      await secureStorage.delete('layergram_storage_layout_version');
+      await storageSecurity.ensureCurrentLayout();
+      expect(contacts.get(contactsId), contact);
+      expect(meta.get(metaId), chat);
+      expect(messages.get(auxId), aux);
+      expect((await (await open()).getAllMessages()).single.text, 'retained');
+    });
+
     test(
         'bootstraps legacy layout by migrating local identity to secure storage and clearing Hive boxes',
         () async {
@@ -224,6 +324,24 @@ void main() {
       await Hive.box<Map>(LocalDatabase.chatMetaBoxName)
           .put('legacy-meta', {'plaintext': true});
 
+      secureStorage.rejectWrites = true;
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(
+          Hive.box<Map>(LocalDatabase.identitiesBoxName)
+              .get('__local_identity__'),
+          legacyIdentity);
+      expect(
+          await secureStorage.read('layergram_storage_layout_version'), isNull);
+      secureStorage.rejectWrites = false;
+      secureStorage.dropIdentity = true;
+      await expectLater(
+          storageSecurity.ensureCurrentLayout(), throwsStateError);
+      expect(
+          Hive.box<Map>(LocalDatabase.identitiesBoxName)
+              .get('__local_identity__'),
+          legacyIdentity);
+      secureStorage.dropIdentity = false;
       await storageSecurity.ensureCurrentLayout();
 
       final migrated = await vault.read();

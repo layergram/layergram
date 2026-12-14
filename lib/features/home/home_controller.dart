@@ -37,6 +37,9 @@ import '../../core/crypto/v3/application_chat_bridge_v3.dart';
 import '../../core/crypto/v3/local_identity_v3.dart';
 import '../../core/crypto/v3/public_identity_v3.dart';
 import '../../core/providers.dart';
+import '../../core/images/image_format.dart';
+import '../../core/images/image_carrier.dart';
+import '../../core/crypto/v3/application_payload_v3.dart';
 import 'v3_pending_response_queue.dart';
 
 class DecryptedMessagePreview {
@@ -143,14 +146,41 @@ class HomeController {
         (contact.publicIdentityBase64?.isNotEmpty ?? false);
   }
 
-  Future<V3ApplicationChatBridge?> _protocolV3Bridge() async {
+  Future<V3ApplicationChatBridge?> _protocolV3Bridge(
+      {bool image = false}) async {
+    final owner = ref.read(activeIdentityIdProvider);
+    final epoch = ref.read(identityReloadTokenProvider);
+    final tag = image ? ref.read(effectiveKeyTagProvider) : null;
+    final folder = image ? ref.read(selectedChatFolderIdProvider) : null;
+    bool current() =>
+        !image ||
+        (tag != null &&
+            !ref.read(appNeedsUnlockProvider) &&
+            ref.read(activeIdentityIdProvider) == owner &&
+            ref.read(identityReloadTokenProvider) == epoch &&
+            ref.read(effectiveKeyTagProvider) == tag &&
+            ref.read(selectedChatFolderIdProvider) == folder);
+    if (!current()) return null;
     if (!ref.read(protocolV3MessagingEnabledProvider)) return null;
     final runtime = await ref.read(v3ApplicationSessionRuntimeProvider.future);
-    if (runtime == null) return null;
+    if (runtime == null || !current()) return null;
+    final repository = ref.read(messagesRepositoryProvider);
+    final lease = image ? await repository.acquireContextLease() : null;
+    if (!current()) return null;
+    if (image) {
+      final pp = ref.read(passphraseProvider);
+      final matchesIdentity = pp.isActive
+          ? runtime.localPublicIdentity.identityId == pp.v3IdentityId
+          : ref
+              .read(v3IdentityRuntimeProvider)
+              .ownsPrimaryHandle(owner, runtime.localIdentity);
+      if (!matchesIdentity) return null;
+    }
     return V3ApplicationChatBridge(
       runtime: runtime,
-      messagesRepository: ref.read(messagesRepositoryProvider),
-      keyTag: await currentKeyTag(),
+      messagesRepository: repository,
+      repositoryContextLease: lease,
+      keyTag: image ? tag : await currentKeyTag(),
     );
   }
 
@@ -191,6 +221,7 @@ class HomeController {
     required RemoteIdentity recipient,
     required V3ChatCarrierMode carrierMode,
     required String text,
+    Uint8List? imageBody,
     String coverText = '',
     int? expireAfter,
     bool deleteAfterRead = false,
@@ -199,7 +230,7 @@ class HomeController {
     if (!isProtocolV3Contact(recipient)) {
       throw StateError('Layergram v3 is not available for this contact');
     }
-    final bridge = await _protocolV3Bridge();
+    final bridge = await _protocolV3Bridge(image: ImageFormatV1.matches(text));
     if (bridge == null) {
       throw StateError('Layergram v3 runtime is not available');
     }
@@ -220,11 +251,35 @@ class HomeController {
       eligibilityForContact: bridge.eligibilityForContact,
       maxCarrierCharacters: ref.read(coverMessageLengthLimitProvider),
     );
+    if (imageBody != null) {
+      final id = export.messageExport?.logicalMessageId ??
+          export.preFsMetadata?.messageId;
+      if (id == null ||
+          !await bridge.storeImageBody(imageBody,
+              contactId: recipient.identityId,
+              outgoing: true,
+              recordId:
+                  '${V3ApplicationPayloadCodec.messageRecordIdPrefix}$id')) {
+        throw StateError('Cannot retain encrypted attachment');
+      }
+    }
     // Normal setup control can advance inside ordinary pre-session or active
     // messages, so every successful v3 preparation may change the contact
     // security projection.
     ref.read(fsRegistryVersionProvider.notifier).state++;
     return export;
+  }
+
+  Future<Uint8List?> openCompactImage(String id) async {
+    final bridge = await _protocolV3Bridge(image: true);
+    final text = await bridge?.loadCompactImage(id);
+    return text == null ? null : ImagePayload.preview(text);
+  }
+
+  Future<Uint8List?> openImageBody(String id, {bool forRetry = false}) async {
+    final bridge = await _protocolV3Bridge(image: true);
+    if (bridge == null) return null;
+    return bridge.openImageBody(id, forRetry: forRetry);
   }
 
   Future<void> markProtocolV3Exported(
@@ -241,14 +296,16 @@ class HomeController {
   }
 
   Future<List<V3ChatOutboundExport>> restorePendingProtocolV3Exports({
+    bool imagesOnly = false,
     required RemoteIdentity contact,
     required V3ChatCarrierMode carrierMode,
     String coverText = '',
   }) async {
     if (!isProtocolV3Contact(contact)) return const [];
-    final bridge = await _protocolV3Bridge();
+    final bridge = await _protocolV3Bridge(image: imagesOnly);
     if (bridge == null) return const [];
     return bridge.pendingExportsForContact(
+      imagesOnly: imagesOnly,
       contact: contact,
       carrierMode: carrierMode,
       coverText: coverText,
@@ -734,6 +791,14 @@ class HomeController {
         message.readAt != null) {
       return null;
     }
+    if (message.isV3Encrypted &&
+        (message.text == ImageFormatV1.compactLabel ||
+            (message.text?.startsWith(ImageFormatV1.prefix) ?? false))) {
+      return ImageFormatV1.compactLabel;
+    }
+    if (message.imageDigest != null && message.isV3Encrypted) {
+      return ImageManifest.label;
+    }
     if (message.text != null &&
         message.fsClassification == FsMessageClassification.preFs &&
         message.direction == 'incoming' &&
@@ -747,6 +812,9 @@ class HomeController {
       final bridge = await _protocolV3Bridge();
       if (bridge == null) return null;
       final plaintext = await bridge.loadPlaintext(message.id);
+      if (plaintext == ImageFormatV1.compactLabel) {
+        return ImageFormatV1.compactLabel;
+      }
       if (plaintext != null &&
           message.direction == 'incoming' &&
           message.deleteAfterRead &&
@@ -1019,18 +1087,27 @@ class HomeController {
     return v2 ?? const DecodeOutcome.noData();
   }
 
+  Future<DecodeOutcome?> receiveImage(String carrier, RemoteIdentity contact,
+          {Uint8List? body}) =>
+      _tryDecodeProtocolV3(carrier, imageContact: contact, imageBody: body);
+
   Future<DecodeOutcome?> _tryDecodeProtocolV3(
     String source, {
+    RemoteIdentity? imageContact,
+    Uint8List? imageBody,
     String? hintContactId,
   }) async {
-    final bridge = await _protocolV3Bridge();
+    final bridge = await _protocolV3Bridge(image: imageContact != null);
     if (bridge == null) return null;
-    final contacts = await _contactsByPriority(hintContactId);
+    final contacts = imageContact == null
+        ? await _contactsByPriority(hintContactId)
+        : [imageContact];
     if (contacts.where(isProtocolV3Contact).isEmpty) return null;
 
     late final V3ChatInboundResult inbound;
     try {
       inbound = await bridge.receiveCarrier(
+        imageOnly: imageContact != null,
         carrier: source,
         contacts: contacts,
         modeForContact: bridge.modeForContact,
@@ -1042,6 +1119,27 @@ class HomeController {
       return null;
     }
 
+    if (imageContact != null &&
+        (inbound.status == V3ChatInboundStatus.delivered ||
+            inbound.status == V3ChatInboundStatus.committedReplay)) {
+      final payload = inbound.payload;
+      if (payload?.imageManifest != null && imageBody == null) return null;
+      if (imageBody != null) {
+        if (inbound.status == V3ChatInboundStatus.delivered &&
+            payload?.imageManifest == null) {
+          return null;
+        }
+        final stored = await bridge.storeImageBody(imageBody,
+            contactId: imageContact.identityId,
+            outgoing: false,
+            recordId: payload == null
+                ? null
+                : '${V3ApplicationPayloadCodec.messageRecordIdPrefix}${payload.stableMessageId}');
+        if (!stored && inbound.status == V3ChatInboundStatus.delivered) {
+          return null;
+        }
+      }
+    }
     final contact = inbound.contact;
     if (contact != null && inbound.responses.isNotEmpty) {
       _pendingV3Responses.addAll(contact.identityId, inbound.responses);

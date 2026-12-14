@@ -111,7 +111,7 @@ final identitiesRepositoryProvider = Provider<IdentitiesRepository>((ref) {
 
   Future<void> updateStorageContext(int generation) async {
     final identityId = ref.read(activeIdentityIdProvider) ?? '';
-    if (identityId.isEmpty) {
+    if (identityId.isEmpty || ref.read(appNeedsUnlockProvider)) {
       if (disposed || generation != contextGeneration) return;
       await repo.setActiveContext(
         scopeToken: null,
@@ -168,6 +168,9 @@ final identitiesRepositoryProvider = Provider<IdentitiesRepository>((ref) {
   }
 
   scheduleStorageContextUpdate();
+  ref.listen<bool>(appNeedsUnlockProvider, (_, __) {
+    scheduleStorageContextUpdate();
+  });
   ref.listen<IdentityId?>(activeIdentityIdProvider, (_, __) {
     scheduleStorageContextUpdate();
   });
@@ -194,62 +197,71 @@ final messagesRepositoryProvider = Provider<MessagesRepository>((ref) {
   final pendingUpdates = <Future<void>>{};
 
   Future<void> updateStorageContext(int generation) async {
-    final keyTag = ref.read(effectiveKeyTagProvider);
-    final pp = ref.read(passphraseProvider);
-    if (ownerIdentityId.isEmpty) {
+    if (ownerIdentityId.isEmpty || ref.read(appNeedsUnlockProvider)) {
       if (disposed || generation != contextGeneration) return;
       await repo.setActiveContext(scopeToken: null, storageKey: null);
       return;
     }
 
+    final keyTag = ref.read(effectiveKeyTagProvider);
+    final pp = ref.read(passphraseProvider);
     final context = await ref
         .read(localStorageSecurityProvider)
         .contextForIdentity(ownerIdentityId);
-    final scopeToken = context?.scopeToken;
-    context?.destroy();
-    if (keyTag == null) {
+    try {
       if (disposed || generation != contextGeneration) return;
-      await repo.setActiveContext(
-        scopeToken: scopeToken,
-        storageKey: null,
-      );
-      return;
-    }
+      final scopeToken = context?.scopeToken;
 
-    final String? privateKeyB64;
-    if (pp.isActive && pp.privateKeyBase64 != null) {
-      privateKeyB64 = pp.privateKeyBase64;
-    } else {
-      privateKeyB64 =
-          await ref.read(identityManagerProvider).getLocalPrivateKeyBase64();
-    }
-    if (privateKeyB64 == null) {
+      if (keyTag == null) {
+        if (disposed || generation != contextGeneration) return;
+        await repo.setActiveContext(
+          scopeToken: scopeToken,
+          messageRoutingKey: context?.messageRoutingKey,
+          storageKey: null,
+        );
+        return;
+      }
+
+      final String? privateKeyB64;
+      if (pp.isActive && pp.privateKeyBase64 != null) {
+        privateKeyB64 = pp.privateKeyBase64;
+      } else {
+        privateKeyB64 =
+            await ref.read(identityManagerProvider).getLocalPrivateKeyBase64();
+      }
+      if (privateKeyB64 == null) {
+        if (disposed || generation != contextGeneration) return;
+        await repo.setActiveContext(
+          scopeToken: scopeToken,
+          messageRoutingKey: context?.messageRoutingKey,
+          storageKey: null,
+        );
+        return;
+      }
       if (disposed || generation != contextGeneration) return;
-      await repo.setActiveContext(
-        scopeToken: scopeToken,
-        storageKey: null,
-      );
-      return;
-    }
-    final keyBytes = Uint8List.fromList(base64Decode(privateKeyB64));
-    late final SecretKey storageKey;
-    try {
-      storageKey =
-          await MessageRecordCipher.deriveKey(keyBytes, keyTag: keyTag);
+      final keyBytes = base64Decode(privateKeyB64);
+      late final SecretKey storageKey;
+      try {
+        storageKey =
+            await MessageRecordCipher.deriveKey(keyBytes, keyTag: keyTag);
+      } finally {
+        keyBytes.fillRange(0, keyBytes.length, 0);
+      }
+      if (disposed || generation != contextGeneration) {
+        storageKey.destroy();
+        return;
+      }
+      try {
+        await repo.setActiveContext(
+          scopeToken: scopeToken,
+          messageRoutingKey: context?.messageRoutingKey,
+          storageKey: storageKey,
+        );
+      } finally {
+        storageKey.destroy();
+      }
     } finally {
-      keyBytes.fillRange(0, keyBytes.length, 0);
-    }
-    if (disposed || generation != contextGeneration) {
-      storageKey.destroy();
-      return;
-    }
-    try {
-      await repo.setActiveContext(
-        scopeToken: scopeToken,
-        storageKey: storageKey,
-      );
-    } finally {
-      storageKey.destroy();
+      context?.destroy();
     }
   }
 
@@ -271,6 +283,11 @@ final messagesRepositoryProvider = Provider<MessagesRepository>((ref) {
 
   scheduleStorageContextUpdate();
 
+  // Revoke leases immediately on lock and enqueue a keyless context behind
+  // admitted writes. Unlock reopens the archive with fresh leases only.
+  ref.listen<bool>(appNeedsUnlockProvider, (_, __) {
+    scheduleStorageContextUpdate();
+  });
   ref.listen<String?>(effectiveKeyTagProvider, (_, next) {
     scheduleStorageContextUpdate();
   });
@@ -302,7 +319,7 @@ final chatMetaRepositoryProvider = Provider<ChatMetaRepository>((ref) {
 
   Future<void> updateStorageContext(int generation) async {
     final activeId = ref.read(activeIdentityIdProvider) ?? '';
-    if (activeId.isEmpty) {
+    if (activeId.isEmpty || ref.read(appNeedsUnlockProvider)) {
       if (disposed || generation != contextGeneration) return;
       await repo.setActiveContext(scopeToken: null, encryptionKey: null);
       return;
@@ -335,6 +352,9 @@ final chatMetaRepositoryProvider = Provider<ChatMetaRepository>((ref) {
   }
 
   scheduleStorageContextUpdate();
+  ref.listen<bool>(appNeedsUnlockProvider, (_, __) {
+    scheduleStorageContextUpdate();
+  });
   ref.listen<IdentityId?>(activeIdentityIdProvider, (_, __) {
     scheduleStorageContextUpdate();
   });
@@ -633,6 +653,8 @@ void _traceKeyboardRuntimeStage(String stage) {
   }
 }
 
+final identityRemovalInProgressProvider = StateProvider<bool>((_) => false);
+
 /// Restored v3 application runtime for the currently effective identity.
 ///
 /// Production v3 activation still returns early until an identity and its
@@ -641,6 +663,7 @@ void _traceKeyboardRuntimeStage(String stage) {
 final v3ApplicationSessionRuntimeProvider =
     FutureProvider<V3ApplicationSessionRuntime?>((ref) async {
   _traceKeyboardRuntimeStage('runtimeProviderBegin');
+  if (ref.watch(identityRemovalInProgressProvider)) return null;
   if (!ref.watch(protocolV3MessagingEnabledProvider)) return null;
 
   final lockStateReady = ref.watch(appLockStateReadyProvider);
@@ -814,8 +837,16 @@ final fsDowngradeDetectorProvider =
     Provider<FsDowngradeDetector>((_) => FsDowngradeDetector());
 
 /// In-memory plaintext cache for FS-decrypted messages (§12.3).
-final fsPlaintextCacheProvider =
-    Provider<FsPlaintextCache>((_) => FsPlaintextCache());
+final fsPlaintextCacheProvider = Provider<FsPlaintextCache>((ref) {
+  final cache = FsPlaintextCache()..setLocked(ref.read(appNeedsUnlockProvider));
+  ref.listen<bool>(appNeedsUnlockProvider, (_, locked) {
+    cache.setLocked(locked);
+  });
+  ref.listen(activeIdentityIdProvider, (_, __) => cache.wipe());
+  ref.listen(passphraseProvider, (_, __) => cache.wipe());
+  ref.onDispose(cache.wipe);
+  return cache;
+});
 
 /// Per-contact [FsSessionManager] instances, keyed by contactId.
 ///
@@ -921,8 +952,14 @@ final fsStateForContactProvider =
 /// [AuxRecordRepository] singleton for persisting sealed auxiliary records.
 ///
 /// Used by FS state persistence and other auxiliary data storage.
-final auxRecordRepositoryProvider =
-    Provider<AuxRecordRepository>((_) => AuxRecordRepository());
+final auxRecordRepositoryProvider = Provider<AuxRecordRepository>((ref) {
+  final repository = AuxRecordRepository();
+  ref.listen<bool>(appNeedsUnlockProvider, (_, locked) {
+    if (locked) repository.releaseOwnedContext();
+  });
+  ref.onDispose(repository.releaseOwnedContext);
+  return repository;
+});
 
 /// [FsStatePersistenceService] singleton for persisting FS contact security state.
 ///
@@ -956,7 +993,10 @@ final fsRatchetPersistenceServiceProvider =
 /// Key: sessionId → RatchetState
 /// This is populated at app startup and updated when sessions are created.
 final fsRatchetStateCacheProvider =
-    StateProvider<Map<String, RatchetState>>((_) => {});
+    StateProvider<Map<String, RatchetState>>((ref) {
+  ref.watch(appNeedsUnlockProvider);
+  return {};
+});
 
 /// [FsPlaintextPersistenceService] singleton for persisting FS-decrypted
 /// plaintext as encrypted auxiliary records (§12.3).

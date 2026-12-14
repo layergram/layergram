@@ -33,11 +33,17 @@ class SealedMapCipher {
     required SecretKey key,
   }) async {
     final nonce = _algo.newNonce();
-    final box = await _algo.encrypt(
-      utf8.encode(jsonEncode(record)),
-      secretKey: key,
-      nonce: nonce,
-    );
+    final clear = utf8.encode(jsonEncode(record));
+    late final SecretBox box;
+    try {
+      box = await _algo.encrypt(
+        clear,
+        secretKey: key,
+        nonce: nonce,
+      );
+    } finally {
+      clear.fillRange(0, clear.length, 0);
+    }
     final blob = Uint8List.fromList([
       ...nonce,
       ...box.cipherText,
@@ -60,9 +66,13 @@ class SealedMapCipher {
       final cipher = blob.sublist(12, blob.length - 16);
       final box = SecretBox(cipher, nonce: nonce, mac: mac);
       final clear = await _algo.decrypt(box, secretKey: key);
-      final decoded = jsonDecode(utf8.decode(clear));
-      if (decoded is! Map) return null;
-      return decoded.cast<String, dynamic>();
+      try {
+        final decoded = jsonDecode(utf8.decode(clear));
+        if (decoded is! Map) return null;
+        return decoded.cast<String, dynamic>();
+      } finally {
+        clear.fillRange(0, clear.length, 0);
+      }
     } catch (_) {
       return null;
     }

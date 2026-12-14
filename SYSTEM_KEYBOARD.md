@@ -70,6 +70,22 @@ Then, in the app: open Settings, enable the experimental system keyboard entry,
 accept the consent dialog, and use the provided button to open the Android input
 method settings and select the Layergram keyboard.
 
+### Encrypted photos from the system keyboard
+
+Confirm a saved V3 recipient with an empty text draft, then tap **Camera** or
+**Photos** next to their name. On Android this opens Layergram. On iOS, switch
+to Layergram when prompted. Unlock the app if necessary and check the name and
+fingerprint before continuing. Choose or capture the image, review the quality
+and cover, then share the encrypted PNG using the system share sheet. Check the
+destination in the receiving app. An image is never inserted as text.
+
+The request is single-use and expires after 60 seconds. Android holds it in
+the app process. The iOS keyboard uses a protected app-group cache file. Only
+the action, a digest of the contact ID and fingerprint, and timing information
+are needed. Layergram checks the current saved contact again. Camera access,
+image bytes, encryption and the share sheet stay in the containing app.
+A draft must be sent or cleared before leaving the keyboard for a photo.
+
 ### Android composer
 
 The native Android surface uses the same compact composer as the iOS candidate:
@@ -724,3 +740,9 @@ release and device class.
   contact, its saved fingerprint and its eligibility policy are freshly
   revalidated inside `prepare`, so a contact removed or changed in the meantime
   fails closed.
+
+## Camera and scan handoff
+
+The keyboard requests a handoff. The main app owns camera permission,
+lens switching and the final public preview. Open received encrypted files
+from the image menu in the matching chat. See [encrypted images](docs/ENCRYPTED_IMAGES.md).

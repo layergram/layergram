@@ -83,6 +83,7 @@ class _UnlockViewState extends ConsumerState<UnlockView> {
       barrierDismissible: false,
       builder: (context) {
         return AlertDialog(
+          scrollable: true,
           title: Text(t(context, 'enterPin')),
           content: TextField(
             autofocus: true,
@@ -100,7 +101,7 @@ class _UnlockViewState extends ConsumerState<UnlockView> {
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(pin),
-              child: Text(t(context, 'unlock')), 
+              child: Text(t(context, 'unlock')),
             ),
           ],
         );
@@ -117,49 +118,51 @@ class _UnlockViewState extends ConsumerState<UnlockView> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: Card(
-              elevation: 0,
-              margin: const EdgeInsets.all(16),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.lock_outline,
-                        size: 56,
-                        color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(height: 12),
-                    Text(t(context, 'unlockApp'),
-                        style: Theme.of(context).textTheme.titleLarge),
-                    const SizedBox(height: 6),
-                    Text(
-                      t(context, 'privacyShield'),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 16),
-                    Icon(forcePin ? Icons.pin : Icons.fingerprint, size: 40),
-                    const SizedBox(height: 10),
-                    Text(
-                      forcePin
-                          ? t(context, 'unlockWithPin')
-                          : t(context, 'biometricUnlock'),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 8),
-                      Text(_error!,
-                          style: const TextStyle(color: Colors.red)),
-                    ],
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: _unlock,
-                        child: Text(t(context, 'unlock')),
+            child: SingleChildScrollView(
+              child: Card(
+                elevation: 0,
+                margin: const EdgeInsets.all(16),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.lock_outline,
+                          size: 56,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(height: 12),
+                      Text(t(context, 'unlockApp'),
+                          style: Theme.of(context).textTheme.titleLarge),
+                      const SizedBox(height: 6),
+                      Text(
+                        t(context, 'privacyShield'),
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium,
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 16),
+                      Icon(forcePin ? Icons.pin : Icons.fingerprint, size: 40),
+                      const SizedBox(height: 10),
+                      Text(
+                        forcePin
+                            ? t(context, 'unlockWithPin')
+                            : t(context, 'biometricUnlock'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 8),
+                        Text(_error!,
+                            style: const TextStyle(color: Colors.red)),
+                      ],
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: _unlock,
+                          child: Text(t(context, 'unlock')),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

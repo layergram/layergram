@@ -175,7 +175,7 @@ record; their semantic `kind` is only visible after decryption in the correct id
 Modern auxiliary records are stored as:
 
 ```text
-m|{scopeToken}|{randomStorageId} -> { encryptedRecord: "<base64url blob>" }
+m|{perRecordTag}|{randomStorageId} -> { encryptedRecord: "<base64url blob>" }
 ```
 
 The blob embeds a random 128-bit record identifier before the derived nonce, ciphertext, and
@@ -184,22 +184,30 @@ per-record key/nonce pair; it is not stored as separate cleartext metadata. Lega
 records that still contain `_rid` or an aux marker are accepted for migration, but new writes
 must not emit those fields.
 
-Cleanup of undecryptable local records is conservative: legacy records that carry the old
-cleartext aux marker can be deleted when malformed or undecryptable, while modern unmarked
-records are preserved unless they decrypt successfully and match the intended record kind.
-This avoids deleting ordinary message records or future opaque archive formats by mistake.
+New production auxiliary addresses use a 96-bit HMAC-SHA256 tag over the
+domain separator, scope and storage ID under the auxiliary key. Imports and
+reads resolve previous scoped keys as well. The original storage ID remains
+stable across journal recovery. A new message address requires both the
+installation routing material and the effective message key. Old addresses
+are recognized on read. Normal writes migrate only an unlocked history,
+publishing its new authenticated root before retiring the previous copy.
+Older clients cannot safely reopen the updated database.
 
-Decrypted plaintext for display lives in an in-memory cache
-(`fs_plaintext_cache.dart`) and is cleared on lock, timeout, passphrase expulsion, and app
-lifecycle events (`fs_passphrase_timeout_controller.dart`). Identity deletion and message
-deletion are independent user choices. If the identity is deleted while messages are retained,
-Layergram strips persisted plaintext from every message aggregate and auxiliary plaintext record
-that can be opened with the primary or currently active passphrase key before destroying those
-keys. Opaque aggregates that cannot be attributed or decrypted with a then-known key are
-preserved verbatim: deleting them merely because the active identity is being removed would
-weaken plausible deniability by linking the ciphertext set to that identity. This is a deliberate
-limited-deniability trade-off, not an anti-forensic guarantee; an unknown historical context may
-still contain encrypted cached plaintext that can become readable if its key is supplied later.
+Deletion is scoped to the operation confirmed by the user.
+
+- Clearing history removes authenticated messages in the active context and
+  records V3 presentation tombstones. Ratchets and replay protection survive.
+- Removing the base identity retains contacts and encrypted history. It
+  retires primary session material and sanitizes retained message plaintext
+  before removing the recovery identity. Opaque contexts remain untouched.
+- Removing contacts is an independent address book operation.
+- Installation reset clears the three application database boxes, recovery
+  identity, installation secret and app PIN, including all locked histories.
+  Other applications, external copies and shared files are outside its scope.
+
+Identity, contacts and installation actions are available from the primary
+context. A lock or context change invalidates pending confirmations. These
+operations do not guarantee physical erasure of old storage frames.
 
 Passphrase-derived contexts are never persisted as profile entries; their settings live only
 inside `fs_pp_v1` records and are visible only while the passphrase is active.
@@ -299,3 +307,11 @@ available Layergram feature.
 - [../THREAT_MODEL.md](../THREAT_MODEL.md) — user-facing threat model, "Forward Secrecy" section
 - `lib/core/crypto/fs_*.dart` — implementation
 - `test/core/crypto/`, `test/ui/` — FS test suites
+
+## Images and first sends
+
+Normal mode can exchange [images](IMAGE_CARRIERS_V3.md) during bootstrap.
+An authenticated first image does not establish forward secrecy. Sending
+several items in one direction is not a substitute for replies. Inspect
+session state, not a threshold. When testing, vary text, compact photos,
+full-resolution attachments and their order. See the [physical protocol](../tool/qa/TRANSPORT_FIXTURES.md#physical-camera-round-trips-before-release).

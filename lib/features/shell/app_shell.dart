@@ -13,11 +13,14 @@
 // limitations under the License.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/capabilities/chat_folders_capability.dart';
 import '../../core/providers.dart';
 import '../../l10n/app_strings.dart';
+import '../../ui/adaptive_layout.dart';
+import '../../utils/app_platform.dart';
 import '../home/home_view.dart';
 import '../identity_migration_notice/identity_migration_notice_controller.dart';
 import '../identity_migration_notice/identity_migration_notice_service.dart';
@@ -70,7 +73,9 @@ class _AppShellState extends ConsumerState<AppShell> {
         _index.clamp(0, items.isEmpty ? 0 : (items.length - 1));
     return AnimatedSwitcher(
       key: _switcherKey,
-      duration: const Duration(milliseconds: 280),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) {
@@ -93,6 +98,31 @@ class _AppShellState extends ConsumerState<AppShell> {
       service: service,
       loadTarget: () async {
         if (ref.read(passphraseProvider).isActive) return null;
+        Future<IdentityMigrationNoticeTarget?> legacyOnly(
+          IdentityMigrationNoticeTarget target,
+        ) async {
+          if (target.protocolVersion != 2) return null;
+          final contacts = ref.read(identitiesRepositoryProvider);
+          final messages = ref.read(messagesRepositoryProvider);
+          try {
+            await contacts.waitForReadyContext();
+            await messages.waitForReadyContext();
+            final peers = await contacts.watchRemote().first;
+            final history = await messages.getAllMessages();
+            if (!mounted ||
+                ref.read(passphraseProvider).isActive ||
+                ref.read(activeIdentityIdProvider) != target.identityId ||
+                !target.hasLegacyHistory(
+                    history, peers.map((peer) => peer.protocolVersion))) {
+              return null;
+            }
+            return target;
+          } catch (_) {
+            // An unavailable or changing scope is not evidence of v2.
+            return null;
+          }
+        }
+
         final capabilities = ref.read(layergramCapabilitiesProvider).identity;
         if (capabilities.isAvailable) {
           final activeId = ref.read(activeIdentityIdProvider);
@@ -103,16 +133,17 @@ class _AppShellState extends ConsumerState<AppShell> {
               .toList(growable: false);
           if (matches.length != 1) return null;
           final profile = matches.single;
-          return IdentityMigrationNoticeTarget(
+          if (profile.protocolVersion != 2) return null;
+          return legacyOnly(IdentityMigrationNoticeTarget(
             identityId: profile.identityId,
-            protocolVersion: profile.protocolVersion ?? 2,
-          );
+            protocolVersion: 2,
+          ));
         }
         final identity =
             await ref.read(identityManagerProvider).getLocalIdentity();
         return identity == null
             ? null
-            : IdentityMigrationNoticeTarget.fromLocalIdentity(identity);
+            : legacyOnly(IdentityMigrationNoticeTarget.fromLocalIdentity(identity));
       },
       presentNotice: (noticeContext) async {
         final openIdentity = await showDialog<bool>(
@@ -319,194 +350,135 @@ class _AppShellState extends ConsumerState<AppShell> {
       });
     }
 
-    final desktop = MediaQuery.of(context).size.width >= 900;
-    if (desktop) {
-      final topItems = [
-        items[0], // Home (Messages)
-        ...items.where((i) =>
-            i.chatFolderId != null &&
-            i.chatFolderId != kAllChatsFolderId) // Premium folders
-      ];
-      final bottomItems = items
-          .where((i) => i.chatFolderId == null)
-          .toList(); // Identities, MyIdentity, Settings
+    final media = MediaQuery.of(context);
+    final short = media.size.height < 500;
+    final rail = media.size.width >= AdaptiveLayout.splitWidth ||
+        (short && media.size.width >= 500);
+    final compact = short || media.size.width < 980;
+    final selected = _index.clamp(0, items.length - 1);
+    final viewKey = items[selected].viewKey;
+    final twoPane = AdaptiveLayout.split(context) &&
+        (viewKey == 'home' || viewKey == 'identities');
+    final maxWidth = twoPane
+        ? 1500.0
+        : viewKey == 'myIdentity'
+            ? 960.0
+            : viewKey == 'settings'
+                ? 1100.0
+                : 780.0;
 
-      final railSelectedIndex = _index < topItems.length ? _index : -1;
-      final railTheme = NavigationRailTheme.of(context);
-      final unselectedLabelStyle = railTheme.unselectedLabelTextStyle ??
-          Theme.of(context).textTheme.labelMedium;
-
-      return Scaffold(
-        body: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Scaffold(
+      body: SafeArea(
+        bottom: rail,
+        child: Row(
           children: [
-            Container(
-              width: 120,
-              color: Colors.transparent,
-              child: SafeArea(
-                left: false,
-                right: false,
-                minimum: const EdgeInsets.fromLTRB(0, 28, 0, 8),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: LayoutBuilder(builder: (context, constraints) {
-                        return SingleChildScrollView(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              minHeight: constraints.maxHeight,
-                            ),
-                            child: IntrinsicHeight(
-                              child: NavigationRailTheme(
-                                data: railTheme.copyWith(
-                                  indicatorColor: railSelectedIndex == -1
-                                      ? Colors.transparent
-                                      : railTheme.indicatorColor,
-                                ),
-                                child: NavigationRail(
-                                  minWidth: 120,
-                                  backgroundColor: Colors.transparent,
-                                  selectedIndex: railSelectedIndex == -1
-                                      ? null
-                                      : railSelectedIndex,
-                                  labelType: NavigationRailLabelType.all,
-                                  onDestinationSelected: (i) => _selectIndex(
-                                      items.indexOf(topItems[i]), items),
-                                  destinations: [
-                                    for (final item in topItems)
-                                      NavigationRailDestination(
-                                        icon: item.icon,
-                                        label: Text(
-                                          item.label,
-                                          textAlign: TextAlign.center,
-                                          softWrap: true,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final item in bottomItems)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(28),
-                              splashColor: Colors.transparent,
-                              hoverColor: Colors.transparent,
-                              highlightColor: Colors.transparent,
-                              onTap: () =>
-                                  setState(() => _index = items.indexOf(item)),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 4, vertical: 8),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 4),
-                                      decoration: ShapeDecoration(
-                                        color: _index == items.indexOf(item)
-                                            ? (railTheme.indicatorColor ??
-                                                Theme.of(context)
-                                                    .colorScheme
-                                                    .primary
-                                                    .withAlpha(0x1F))
-                                            : Colors.transparent,
-                                        shape: railTheme.indicatorShape ??
-                                            const StadiumBorder(),
-                                      ),
-                                      child: Icon(
-                                        item.icon.icon,
-                                        color: _index == items.indexOf(item)
-                                            ? (railTheme
-                                                    .selectedIconTheme?.color ??
-                                                Theme.of(context)
-                                                    .colorScheme
-                                                    .onSecondaryContainer)
-                                            : (railTheme.unselectedIconTheme
-                                                    ?.color ??
-                                                Theme.of(context)
-                                                    .iconTheme
-                                                    .color),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    SizedBox(
-                                      width: 112,
-                                      child: Text(
-                                        item.label,
-                                        style: _index == items.indexOf(item)
-                                            ? (railTheme.selectedLabelTextStyle ??
-                                                Theme.of(context)
-                                                    .textTheme
-                                                    .labelMedium)
-                                            : unselectedLabelStyle,
-                                        textAlign: TextAlign.center,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+            if (rail)
+              Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                    8, short ? 4 : 12, 4, short ? 4 : 12),
+                child: _NavigationSurface(
+                  child: SizedBox(
+                    width: compact ? 64 : 108,
+                    child: NavigationRail(
+                      backgroundColor: Colors.transparent,
+                      minWidth: compact ? 64 : 108,
+                      scrollable: true,
+                      groupAlignment: short ? 0 : -0.9,
+                      selectedIndex: selected,
+                      labelType: compact
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                      onDestinationSelected: (i) => _selectIndex(i, items),
+                      destinations: [
+                        for (final item in items)
+                          NavigationRailDestination(
+                            icon: compact
+                                ? Tooltip(message: item.label, child: item.icon)
+                                : item.icon,
+                            label: Text(item.label,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis),
                           ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-            const VerticalDivider(
-                width: 1, thickness: 1, color: Colors.white24),
             Expanded(
-              child: Material(
-                color: Colors.white.withValues(alpha: 0.04),
-                child: _activeView(items),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  child: _activeView(items),
+                ),
               ),
             ),
           ],
         ),
-      );
-    }
-
-    return Scaffold(
-      body: SafeArea(
-        minimum: const EdgeInsets.only(top: 28),
-        child: _activeView(items),
       ),
-      bottomNavigationBar: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-        child: ClipPath(
-          clipper: ShapeBorderClipper(
-            shape: ContinuousRectangleBorder(
-                borderRadius: BorderRadius.circular(56)),
-          ),
-          child: TooltipVisibility(
-            visible: false,
-            child: NavigationBar(
-              selectedIndex: _index,
-              onDestinationSelected: (i) => _selectIndex(i, items),
-              destinations: [
-                for (final item in items)
-                  NavigationDestination(
-                    icon: item.icon,
-                    label: item.label,
-                    tooltip: null,
-                  ),
-              ],
+      bottomNavigationBar: rail || media.viewInsets.bottom > 0
+          ? null
+          : SafeArea(
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: _NavigationSurface(
+                child: NavigationBar(
+                  elevation: 0,
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  height: 68,
+                  labelBehavior: (media.size.width - 24) / items.length < 80 ||
+                          media.textScaler.scale(12) > 15
+                      ? NavigationDestinationLabelBehavior.onlyShowSelected
+                      : NavigationDestinationLabelBehavior.alwaysShow,
+                  selectedIndex: selected,
+                  onDestinationSelected: (i) => _selectIndex(i, items),
+                  destinations: [
+                    for (final item in items)
+                      NavigationDestination(icon: item.icon, label: item.label),
+                  ],
+                ),
+              ),
             ),
-          ),
+    );
+  }
+}
+
+class _NavigationSurface extends StatelessWidget {
+  const _NavigationSurface({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = colors.brightness == Brightness.dark;
+    final native = AppPlatform.isIOS && !MediaQuery.highContrastOf(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(30),
+        boxShadow: [
+          BoxShadow(
+              color: colors.shadow.withValues(alpha: dark ? .18 : .07),
+              blurRadius: 18,
+              offset: const Offset(0, 4)),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(30),
+        child: Stack(
+          children: [
+            Positioned.fill(
+                child: native
+                    ? IgnorePointer(
+                        child: UiKitView(
+                        key: ValueKey(dark),
+                        viewType: 'layergram/navigation-material',
+                        creationParams: dark,
+                        creationParamsCodec: const StandardMessageCodec(),
+                      ))
+                    : ColoredBox(color: colors.surfaceContainerLow)),
+            child,
+          ],
         ),
       ),
     );

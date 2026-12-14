@@ -302,3 +302,11 @@ pull-request response service. The separate best-effort target in
 reports.
 
 Thank you for helping build a public, auditable, privacy-focused communication tool.
+
+## Build and verify image changes
+
+Start with the [Android build instructions](README.md#build-a-functional-android-app)
+and [photo checks](docs/ENCRYPTED_IMAGES.md#local-verification). Changes
+to image encoding or delivery also require the [wire contract](specs/IMAGE_CARRIERS_V3.md)
+and [transport matrix](tool/qa/TRANSPORT_FIXTURES.md#physical-camera-round-trips-before-release).
+Use only synthetic pictures in public tests and reports.
