@@ -149,6 +149,9 @@ class AppLockSettings extends ConsumerWidget {
                     contentPadding: EdgeInsets.zero,
                     onTap: () async {
                       final selected = await showModalBottomSheet<int>(
+                        isScrollControlled: true,
+                        useSafeArea: true,
+                        showDragHandle: true,
                         context: context,
                         builder: (context) => SafeArea(
                           child: Column(

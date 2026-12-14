@@ -2,8 +2,10 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
+import 'photo_label.dart';
 import 'private_image_scope.dart';
 
+import '../../ui/adaptive_dialog.dart';
 import '../../core/images/image_carrier.dart';
 import '../../core/images/full_image.dart';
 import '../../utils/app_platform.dart';
@@ -11,119 +13,129 @@ import '../../utils/app_platform.dart';
 enum CoverSource { file, camera, lake, waves }
 
 Future<({CoverSource source, CoverMode mode})?> showCoverPicker(
-    BuildContext context,
-    {PrivateImageScope? scope,
-    CoverMode? replacing,
-    bool original = false,
-    bool automatic = false}) async {
-  final italian = Localizations.localeOf(context).languageCode == 'it';
-  String labelFor(String it, String en) => italian ? it : en;
+  BuildContext context, {
+  PrivateImageScope? scope,
+  CoverMode? replacing,
+  bool original = false,
+  bool automatic = false,
+}) async {
   var mode = original ? CoverMode.exact : replacing ?? CoverMode.jpeg;
   final source = await (scope ?? PrivateImageScope()).show<CoverSource>(
     context: context,
-    builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
-      Widget sample(CoverSource value, String name, String label) => Expanded(
-            child: InkWell(
-              onTap: () => Navigator.pop(ctx, value),
-              child: Column(children: [
-                ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.asset('assets/covers/$name.jpg',
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, update) {
+        Widget sample(CoverSource value, String name, String label) => Expanded(
+              child: InkWell(
+                onTap: () => Navigator.pop(ctx, value),
+                child: Column(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset(
+                        'assets/covers/$name.jpg',
                         height: 92,
                         width: 150,
                         fit: BoxFit.cover,
-                        cacheWidth: 320)),
-                Text(label),
-              ]),
-            ),
-          );
-      return AlertDialog(
-        title: Text(labelFor('Foto di copertura', 'Cover photo')),
-        content: SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
-                child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(labelFor(
-                      'Questa foto sarà visibile a tutti. Scegline una diversa da quella segreta.',
-                      'Everyone can see this photo. Choose a different one from the secret photo.')),
-                  const SizedBox(height: 8),
-                  if (original)
-                    Text(labelFor(
-                        'Risoluzione completa. Invia il PNG come file senza ridimensionarlo. La copertura rimarrà intera.',
-                        'Full resolution. Send the original PNG as a file without resizing. The whole cover is retained.'))
-                  else if (automatic)
-                    Text(labelFor(
-                        'Per le foto proveremo la compressione JPEG. Per le pagine manterremo tutti i margini nel PNG quadrato.',
-                        'Photos will be tested with JPEG compression. Pages will keep their margins in a square PNG.'))
-                  else ...[
-                    if (replacing == null)
-                      Text(
-                          labelFor(
-                              'Scegliendo la copertura prepari il messaggio in chat. Prima della condivisione vedrai il ritaglio quadrato.',
-                              'Choosing a cover prepares the message in chat. You will see the square crop before sharing.'),
-                          style: Theme.of(ctx).textTheme.bodySmall),
-                    const SizedBox(height: 16),
-                    SegmentedButton<CoverMode>(
-                        segments: [
-                          ButtonSegment(
-                              value: CoverMode.jpeg,
-                              label: Text(labelFor('Test JPEG', 'JPEG test'))),
-                          ButtonSegment(
-                              value: CoverMode.exact,
-                              label: Text(labelFor('Solo PNG', 'PNG only'))),
-                        ],
-                        selected: {
-                          mode
-                        },
-                        onSelectionChanged: (v) =>
-                            update(() => mode = v.single)),
-                    const SizedBox(height: 8),
-                    Text(mode == CoverMode.jpeg
-                        ? labelFor(
-                            'Verifica locale con JPEG al 75%. Evita ridimensionamenti e ritagli.',
-                            'Local test at JPEG quality 75. Avoid resizing or cropping.')
-                        : labelFor(
-                            'Alterazioni minime. Allega il PNG originale come file.',
-                            'Minimal changes. Attach the original PNG as a file.')),
+                        cacheWidth: 320,
+                      ),
+                    ),
+                    Text(label),
                   ],
-                  const SizedBox(height: 16),
-                  Row(children: [
-                    sample(CoverSource.lake, 'Mountain_Lake_Sunset',
-                        labelFor('Lago', 'Lake')),
-                    const SizedBox(width: 12),
-                    sample(CoverSource.waves, 'Waves_at_beach',
-                        labelFor('Onde', 'Waves')),
-                  ]),
-                  const SizedBox(height: 8),
+                ),
+              ),
+            );
+        return AdaptiveDialog(
+          title: Text(PhotoLabel.cover.of(context)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(PhotoLabel.publicCover.of(context)),
+              const SizedBox(height: 8),
+              if (original)
+                Text(PhotoLabel.preserveCover.of(context))
+              else if (automatic)
+                Text(PhotoLabel.compression.of(context))
+              else ...[
+                if (replacing == null)
                   Text(
-                      labelFor(
-                          'Le coperture incluse sono pubbliche. Il confronto con gli originali può rivelare le modifiche.',
-                          'Built-in covers are public. Comparison with the originals can reveal changes.'),
-                      style: Theme.of(ctx).textTheme.bodySmall),
-                  ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.photo_library_outlined),
-                      title:
-                          Text(labelFor('Scegli una foto', 'Choose a photo')),
-                      onTap: () => Navigator.pop(ctx, CoverSource.file)),
-                  if (!AppPlatform.isWeb)
-                    ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.camera_alt_outlined),
-                        title: Text(labelFor(
-                            'Scatta la copertura', 'Take cover photo')),
-                        onTap: () => Navigator.pop(ctx, CoverSource.camera)),
-                ]))),
-        actions: [
-          TextButton(
+                    PhotoLabel.cropPreview.of(context),
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                const SizedBox(height: 16),
+                SegmentedButton<CoverMode>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: CoverMode.jpeg,
+                      label: Text(PhotoLabel.jpegTest.of(context)),
+                    ),
+                    ButtonSegment(
+                      value: CoverMode.exact,
+                      label: Text(PhotoLabel.pngOnly.of(context)),
+                    ),
+                  ],
+                  selected: {mode},
+                  onSelectionChanged: (v) => update(() => mode = v.single),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  mode == CoverMode.jpeg
+                      ? PhotoLabel.jpegWarning.of(context)
+                      : PhotoLabel.exactWarning.of(context),
+                ),
+              ],
+            ],
+          ),
+          trailing: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => Navigator.pop(ctx, CoverSource.file),
+                icon: const Icon(Icons.photo_library_outlined),
+                label: Text(PhotoLabel.choose.of(context)),
+              ),
+              if (!AppPlatform.isWeb) ...[
+                const SizedBox(height: 4),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(ctx, CoverSource.camera),
+                  icon: const Icon(Icons.camera_alt_outlined),
+                  label: Text(PhotoLabel.takeCover.of(context)),
+                ),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  sample(
+                    CoverSource.lake,
+                    'Mountain_Lake_Sunset',
+                    PhotoLabel.lake.of(context),
+                  ),
+                  const SizedBox(width: 12),
+                  sample(
+                    CoverSource.waves,
+                    'Waves_at_beach',
+                    PhotoLabel.waves.of(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                PhotoLabel.publicSamples.of(context),
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel))
-        ],
-      );
-    }),
+              child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+            ),
+          ],
+        );
+      },
+    ),
   );
 
   return source == null ? null : (source: source, mode: mode);
@@ -148,8 +160,6 @@ Future<Uint8List?> reviewCover(
   required Future<CoverPixels?> Function(CoverMode) choose,
   required Widget Function(Uint8List) preview,
 }) async {
-  final italian = Localizations.localeOf(context).languageCode == 'it';
-  String labelFor(String it, String en) => italian ? it : en;
   var mode = initial.mode;
   CoverPixels? candidate = initial;
   Uint8List? verified;
@@ -160,10 +170,16 @@ Future<Uint8List?> reviewCover(
       try {
         if (!current()) return null;
         verified = body == null
-            ? await compute(PhotoCover.render,
-                (sealed: sealed, rgb: next.rgb, mode: next.mode))
-            : await compute(FullImage.render,
-                (sealed: sealed, body: body, source: next.rgb));
+            ? await compute(PhotoCover.render, (
+                sealed: sealed,
+                rgb: next.rgb,
+                mode: next.mode,
+              ))
+            : await compute(FullImage.render, (
+                sealed: sealed,
+                body: body,
+                source: next.rgb,
+              ));
         mode = next.mode;
         failed = false;
       } on FormatException {
@@ -176,51 +192,53 @@ Future<Uint8List?> reviewCover(
     final png = verified;
     final action = await (scope ?? PrivateImageScope()).show<_ReviewAction>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(labelFor('Immagine visibile', 'Visible image')),
-        content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (failed)
-            Text(png == null
-                ? labelFor('Copertura non verificata. Scegline un’altra.',
-                    'Cover check failed. Choose another cover.')
-                : labelFor(
-                    'Nuova copertura non valida. Vedi ancora quella precedente.',
-                    'New cover unavailable. The previous cover is still shown.')),
-          if (png != null) ...[
-            preview(png),
-            const SizedBox(height: 12),
-            Text(recipient),
-            if (inspectSecret != null)
-              TextButton.icon(
+      builder: (ctx) => AdaptiveDialog(
+        title: Text(PhotoLabel.visible.of(context)),
+        leading: png == null ? null : preview(png),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (failed)
+              Text(
+                png == null
+                    ? PhotoLabel.invalidCover.of(context)
+                    : PhotoLabel.keepCover.of(context),
+              ),
+            if (png != null) ...[
+              const SizedBox(height: 12),
+              Text(recipient),
+              if (inspectSecret != null)
+                TextButton.icon(
                   onPressed: inspectSecret,
                   icon: const Icon(Icons.zoom_in),
-                  label: Text(labelFor(
-                      'Verifica immagine segreta', 'Inspect secret image'))),
-            Text(mode == CoverMode.exact
-                ? labelFor('PNG verificato. Invia come file originale.',
-                    'PNG verified. Send as an original file.')
-                : labelFor(
-                    'PNG e JPEG al 75% verificati in locale. Per evitare ridimensionamenti, allega il PNG originale.',
-                    'PNG and JPEG quality 75 verified locally. Attach the original PNG to avoid resizing.')),
+                  label: Text(PhotoLabel.inspectSecret.of(context)),
+                ),
+              Text(
+                mode == CoverMode.exact
+                    ? PhotoLabel.verified.of(context)
+                    : PhotoLabel.verifiedJpeg.of(context),
+              ),
+            ],
+            Text(
+              PhotoLabel.alreadyInChat.of(context),
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
           ],
-          Text(
-              labelFor(
-                  'La foto cifrata è già in chat. Puoi cambiare la copertura senza ripetere lo scatto.',
-                  'The encrypted photo is already in chat. You can change the cover without retaking it.'),
-              style: Theme.of(ctx).textTheme.bodySmall),
-        ])),
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
           OutlinedButton(
-              onPressed: () => Navigator.pop(ctx, _ReviewAction.change),
-              child: Text(labelFor('Cambia copertura', 'Change cover'))),
+            onPressed: () => Navigator.pop(ctx, _ReviewAction.change),
+            child: Text(PhotoLabel.changeCover.of(context)),
+          ),
           if (png != null)
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, _ReviewAction.share),
-                child: Text(shareLabel)),
+              onPressed: () => Navigator.pop(ctx, _ReviewAction.share),
+              child: Text(shareLabel),
+            ),
         ],
       ),
     );

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import '../../core/images/image_carrier.dart';
@@ -17,18 +18,37 @@ abstract final class PrivatePhoto {
     }
   }
 
-  static Future<Uint8List?> capture(String label) async {
+  static Future<Uint8List?> capture(String label, {String? switchLabel}) async {
     final bytes =
-        await _camera.invokeMethod<Uint8List>('capture', {'label': label});
+        await _camera.invokeMethod<Uint8List>('capture', {
+          'label': label,
+          if (switchLabel != null) 'switchLabel': switchLabel,
+        });
     if (bytes == null) return null;
     if (bytes.length < 3 ||
         bytes.length > ImageCarrier.maxFile ||
         bytes[0] != 0xff ||
         bytes[1] != 0xd8 ||
         bytes[2] != 0xff) {
-      bytes.fillRange(0, bytes.length, 0);
+      // Engine-owned buffers can be read-only on physical devices.
+      try {
+        bytes.fillRange(0, bytes.length, 0);
+      } on UnsupportedError {
+        // No writable view is available for this rejected response.
+      }
       throw const FormatException('Invalid camera frame');
     }
-    return bytes;
+    return writableFrame(bytes);
+  }
+
+  // The chat wipes owned frames on completion and cancellation.
+  @visibleForTesting
+  static Uint8List writableFrame(Uint8List bytes) {
+    try {
+      bytes[0] = bytes[0];
+      return bytes;
+    } on UnsupportedError {
+      return Uint8List.fromList(bytes);
+    }
   }
 }

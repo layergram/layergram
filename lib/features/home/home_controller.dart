@@ -169,10 +169,12 @@ class HomeController {
     if (!current()) return null;
     if (image) {
       final pp = ref.read(passphraseProvider);
-      if (runtime.localPublicIdentity.identityId !=
-          (pp.isActive ? pp.v3IdentityId : owner)) {
-        return null;
-      }
+      final matchesIdentity = pp.isActive
+          ? runtime.localPublicIdentity.identityId == pp.v3IdentityId
+          : ref
+              .read(v3IdentityRuntimeProvider)
+              .ownsPrimaryHandle(owner, runtime.localIdentity);
+      if (!matchesIdentity) return null;
     }
     return V3ApplicationChatBridge(
       runtime: runtime,

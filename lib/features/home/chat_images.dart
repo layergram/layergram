@@ -10,8 +10,58 @@ enum _PhotoTransport { colors, cover }
 Digest _fileFingerprint(Uint8List bytes) => sha256.convert(bytes);
 
 extension _ChatImages on ChatViewState {
-  String _photoLabel(String it, String en) =>
-      Localizations.localeOf(context).languageCode == 'it' ? it : en;
+  Future<void> _confirmKeyboardPhoto(
+      KeyboardPhotoSource source, Future<void> settingsReady) async {
+    final scope = _imageScope;
+    final contact = widget.contact;
+    bool current() =>
+        mounted &&
+        scope.active &&
+        identical(_imageScope, scope) &&
+        !ref.read(appNeedsUnlockProvider) &&
+        !ref.read(passphraseProvider).isActive &&
+        ModalRoute.of(context)?.isCurrent == true;
+    await settingsReady;
+    if (!mounted || !current()) return;
+    final camera = source == KeyboardPhotoSource.camera;
+    final accepted = await scope.show<bool>(
+        context: context,
+        builder: (ctx) => AdaptiveDialog(
+              title: Text(PhotoLabel.encrypted.of(context)),
+              content: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(contact.displayName,
+                        style: Theme.of(ctx).textTheme.titleMedium),
+                    Text(contact.fingerprint),
+                  ]),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child:
+                        Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
+                FilledButton.icon(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    icon: Icon(camera
+                        ? Icons.camera_alt_outlined
+                        : Icons.photo_library_outlined),
+                    label: Text(camera
+                        ? PhotoLabel.take.of(context)
+                        : PhotoLabel.choose.of(context))),
+              ],
+            ));
+    if (accepted != true || !current()) return;
+    final saved = await ref
+        .read(identitiesRepositoryProvider)
+        .getRemoteById(contact.identityId);
+    if (!current() ||
+        saved == null ||
+        saved.fingerprint != contact.fingerprint ||
+        saved.publicIdentityBase64 != contact.publicIdentityBase64) {
+      return;
+    }
+    await _imageAction(camera ? _ImageAction.capture : _ImageAction.send);
+  }
 
   Future<void> _inspectImage(Uint8List bytes) async {
     if (!mounted) return;
@@ -21,8 +71,7 @@ extension _ChatImages on ChatViewState {
             child: Scaffold(
                 appBar: AppBar(
                     leading: CloseButton(onPressed: () => Navigator.pop(ctx)),
-                    title: Text(_photoLabel(
-                        'Controlla i dettagli', 'Inspect details'))),
+                    title: Text(PhotoLabel.inspect.of(context))),
                 body: InteractiveViewer(
                     minScale: 1,
                     maxScale: 16,
@@ -78,9 +127,7 @@ extension _ChatImages on ChatViewState {
       }
     } on Object {
       if (mounted) {
-        _showComposerFailureSnackbar(_photoLabel(
-            'Immagine non disponibile. Riapri il PNG originale.',
-            'Image unavailable. Reopen the original PNG.'));
+        _showComposerFailureSnackbar(PhotoLabel.unavailable.of(context));
       }
     } finally {
       expiry?.cancel();
@@ -100,11 +147,10 @@ extension _ChatImages on ChatViewState {
     var rectify = false;
     final reduced = plan.reduced;
     final kind = switch (plan.kind) {
-      ImageKind.document => _photoLabel('Documento', 'Document'),
-      ImageKind.graphics =>
-        _photoLabel('Grafica o schermata', 'Graphic or screenshot'),
-      ImageKind.photo => _photoLabel('Fotografia', 'Photograph'),
-      ImageKind.uncertain => _photoLabel('Contenuto misto', 'Mixed content'),
+      ImageKind.document => PhotoLabel.document.of(context),
+      ImageKind.graphics => PhotoLabel.graphic.of(context),
+      ImageKind.photo => PhotoLabel.photograph.of(context),
+      ImageKind.uncertain => PhotoLabel.mixed.of(context),
     };
     return _imageScope.show<
             ({
@@ -131,70 +177,53 @@ extension _ChatImages on ChatViewState {
                 }
               }
 
-              return AlertDialog(
+              return AdaptiveDialog(
                 title: Text(recipient),
-                content: SizedBox(
-                    width: 360,
-                    child: SingleChildScrollView(
-                        child:
-                            Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text('$kind · ${plan.width} × ${plan.height}'),
-                      DropdownButton<_ImageQuality>(
-                          isExpanded: true,
-                          value: quality,
-                          items: [
-                            DropdownMenuItem(
-                                value: _ImageQuality.automatic,
-                                child: Text(
-                                    _photoLabel('Automatica', 'Automatic'))),
-                            DropdownMenuItem(
-                                value: _ImageQuality.original,
-                                child: Text(_photoLabel('Risoluzione completa',
-                                    'Full resolution'))),
-                            DropdownMenuItem(
-                                value: _ImageQuality.compact,
-                                child: Text(_photoLabel('Ridotta · test JPEG',
-                                    'Reduced · JPEG test'))),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) update(() => quality = v);
-                          }),
-                      if (full && plan.corrected != null)
-                        CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            value: rectify,
-                            onChanged: (v) =>
-                                update(() => rectify = v ?? false),
-                            title: Text(_photoLabel(
-                                'Raddrizza e ritaglia il foglio',
-                                'Straighten and crop page'))),
-                      if (bytes != null) ...[
-                        InkWell(
-                            onTap: () => _inspectImage(bytes),
-                            child: _PhotoPreview(bytes: bytes)),
-                        TextButton.icon(
-                            icon: const Icon(Icons.zoom_in),
-                            onPressed: () => _inspectImage(bytes),
-                            label: Text(_photoLabel('Verifica immagine segreta',
-                                'Inspect secret image'))),
-                        Text(full
-                            ? _photoLabel(
-                                'Invia il PNG come file originale. Qualsiasi ricompressione può impedirne il recupero.',
-                                'Send the PNG as an original file. Recompression may prevent recovery.')
-                            : _photoLabel(
-                                'Copia ridotta. Ingrandiscila per verificare che testi e dettagli siano leggibili.',
-                                'Reduced copy. Zoom in to check text and details.')),
-                      ] else
-                        Text(_photoLabel(
-                            'L’immagine senza metadati supera 4 MiB. Scegli un file più piccolo o verifica manualmente la copia ridotta.',
-                            'The metadata-free image exceeds 4 MiB. Select a smaller file or check the reduced copy manually.')),
-                      const SizedBox(height: 10),
-                      Text(active
-                          ? _photoLabel('Ratchet attivo.', 'Ratchet active.')
-                          : _photoLabel(
-                              'ML-KEM attivo. Il ratchet si attiva al termine dello scambio iniziale.',
-                              'ML-KEM active. Ratchet starts after initial setup.')),
-                    ]))),
+                leading: bytes == null
+                    ? null
+                    : InkWell(
+                        onTap: () => _inspectImage(bytes),
+                        child: _PhotoPreview(bytes: bytes)),
+                content: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text('$kind · ${plan.width} × ${plan.height}'),
+                  DropdownButton<_ImageQuality>(
+                      isExpanded: true,
+                      value: quality,
+                      items: [
+                        DropdownMenuItem(
+                            value: _ImageQuality.automatic,
+                            child: Text(PhotoLabel.automatic.of(context))),
+                        DropdownMenuItem(
+                            value: _ImageQuality.original,
+                            child: Text(PhotoLabel.full.of(context))),
+                        DropdownMenuItem(
+                            value: _ImageQuality.compact,
+                            child: Text(PhotoLabel.reduced.of(context))),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) update(() => quality = v);
+                      }),
+                  if (full && plan.corrected != null)
+                    CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: rectify,
+                        onChanged: (v) => update(() => rectify = v ?? false),
+                        title: Text(PhotoLabel.crop.of(context))),
+                  if (bytes != null) ...[
+                    TextButton.icon(
+                        icon: const Icon(Icons.zoom_in),
+                        onPressed: () => _inspectImage(bytes),
+                        label: Text(PhotoLabel.inspectSecret.of(context))),
+                    Text(full
+                        ? PhotoLabel.originalFile.of(context)
+                        : PhotoLabel.checkReduced.of(context)),
+                  ] else
+                    Text(PhotoLabel.tooLarge.of(context)),
+                  const SizedBox(height: 10),
+                  Text(active
+                      ? PhotoLabel.ratchet.of(context)
+                      : PhotoLabel.bootstrap.of(context)),
+                ]),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(ctx),
@@ -204,21 +233,19 @@ extension _ChatImages on ChatViewState {
                       onPressed: bytes == null
                           ? null
                           : () => accept(_PhotoTransport.colors),
-                      child: Text(_photoLabel(
-                          'Esporta griglia a colori', 'Export color grid'))),
+                      child: Text(PhotoLabel.exportGrid.of(context))),
                   FilledButton(
                       onPressed: bytes == null
                           ? null
                           : () => accept(_PhotoTransport.cover),
-                      child: Text(
-                          _photoLabel('Scegli copertura', 'Choose cover'))),
+                      child: Text(PhotoLabel.chooseCover.of(context))),
                 ],
               );
             }));
   }
 
   Widget _imageMenu() => PopupMenuButton<_ImageAction>(
-        tooltip: _photoLabel('Immagini cifrate', 'Encrypted images'),
+        tooltip: PhotoLabel.menu.of(context),
         icon: _exporting
             ? const SizedBox.square(
                 dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -226,33 +253,28 @@ extension _ChatImages on ChatViewState {
         enabled: !_sending && !_exporting,
         onSelected: _imageAction,
         itemBuilder: (_) => [
-          if (!AppPlatform.isWeb)
-            PopupMenuItem(
-              value: _ImageAction.capture,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.camera_alt_outlined, size: 20),
-                const SizedBox(width: 12),
-                Text(_photoLabel('Scatta foto', 'Take photo')),
-              ]),
-            ),
-          if (!AppPlatform.isWeb)
-            PopupMenuItem(
-                value: _ImageAction.scan,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.document_scanner_outlined, size: 20),
-                  const SizedBox(width: 12),
-                  Text(_photoLabel('Scansiona documento', 'Scan document'))
-                ])),
-          PopupMenuItem(
-              value: _ImageAction.send,
-              child: Text(_photoLabel(
-                  'Invia immagine cifrata', 'Send encrypted image'))),
-          PopupMenuItem(
-              value: _ImageAction.receive,
-              child: Text(_photoLabel(
-                  'Apri immagine cifrata', 'Open encrypted image'))),
+          if (!AppPlatform.isWeb) ...[
+            _imageItem(_ImageAction.capture, Icons.camera_alt_outlined,
+                PhotoLabel.take.of(context)),
+            _imageItem(_ImageAction.scan, Icons.document_scanner_outlined,
+                PhotoLabel.scan.of(context)),
+          ],
+          _imageItem(_ImageAction.send, Icons.photo_library_outlined,
+              PhotoLabel.send.of(context)),
+          _imageItem(_ImageAction.receive, Icons.image_search_outlined,
+              PhotoLabel.receive.of(context)),
         ],
       );
+
+  PopupMenuItem<_ImageAction> _imageItem(
+          _ImageAction action, IconData icon, String label) =>
+      PopupMenuItem(
+          value: action,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 20),
+            const SizedBox(width: 12),
+            Flexible(child: Text(label)),
+          ]));
 
   Future<Uint8List?> _pickImage() async {
     final file = await openFile(acceptedTypeGroups: const [
@@ -276,8 +298,10 @@ extension _ChatImages on ChatViewState {
     }
     scope.cancelCapture = () => unawaited(PrivatePhoto.cancel());
     try {
-      final bytes =
-          await PrivatePhoto.capture(_photoLabel('Scatta foto', 'Take photo'));
+      final bytes = await PrivatePhoto.capture(
+        PhotoLabel.take.of(context),
+        switchLabel: PhotoLabel.switchCamera.of(context),
+      );
       if (!scope.active) {
         scope.release(bytes);
         return null;
@@ -321,9 +345,7 @@ extension _ChatImages on ChatViewState {
             secret == await compute(_fileFingerprint, bytes)) {
           if (!mounted || !current()) return null;
           if (replacing != null) throw const FormatException('Duplicate cover');
-          _showComposerFailureSnackbar(_photoLabel(
-              'La copertura sarebbe identica alla foto segreta. Scegli una foto diversa.',
-              'This cover would reveal the secret photo. Choose a different photo.'));
+          _showComposerFailureSnackbar(PhotoLabel.unsafeCover.of(context));
           continue;
         }
         try {
@@ -336,9 +358,7 @@ extension _ChatImages on ChatViewState {
         } on FormatException {
           if (replacing != null) rethrow;
           if (mounted && current()) {
-            _showComposerFailureSnackbar(_photoLabel(
-                'Scegli una copertura JPEG o PNG di almeno 256 × 256 pixel, fino a 16 MiB e 16 megapixel.',
-                'Choose a JPEG or PNG cover of at least 256 × 256 pixels, up to 16 MiB and 16 megapixels.'));
+            _showComposerFailureSnackbar(PhotoLabel.coverLimits.of(context));
           }
           continue;
         }
@@ -393,19 +413,15 @@ extension _ChatImages on ChatViewState {
                     if (fullRetry)
                       Padding(
                           padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-                          child: Text(_photoLabel(
-                              'Risoluzione completa. Invia il PNG come file originale, senza ricomprimerlo.',
-                              'Full resolution. Send the original PNG as a file without recompression.'))),
+                          child: Text(PhotoLabel.fullRetry.of(context))),
                     SimpleDialogOption(
                         onPressed: () =>
                             Navigator.pop(ctx, _PhotoTransport.cover),
-                        child: Text(
-                            _photoLabel('Foto di copertura', 'Cover photo'))),
+                        child: Text(PhotoLabel.cover.of(context))),
                     SimpleDialogOption(
                         onPressed: () =>
                             Navigator.pop(ctx, _PhotoTransport.colors),
-                        child: Text(
-                            _photoLabel('Griglia a colori', 'Color grid'))),
+                        child: Text(PhotoLabel.grid.of(context))),
                   ],
                 ));
         if (transport == null || !mounted || !current()) return;
@@ -432,11 +448,8 @@ extension _ChatImages on ChatViewState {
           } on PlatformException catch (e) {
             if (mounted && current()) {
               _showComposerFailureSnackbar(e.code == 'denied'
-                  ? _photoLabel(
-                      'Consenti a Layergram di usare la fotocamera nelle impostazioni del dispositivo.',
-                      'Allow camera access for Layergram in device settings.')
-                  : _photoLabel(
-                      'Fotocamera non disponibile.', 'Camera unavailable.'));
+                  ? PhotoLabel.permission.of(context)
+                  : PhotoLabel.cameraUnavailable.of(context));
             }
             return;
           }
@@ -454,12 +467,11 @@ extension _ChatImages on ChatViewState {
           if (!current()) return;
           final outcome = await controller
               .receiveImage(carrier.sealed, recipient, body: carrier.body);
-          if (!current()) return;
+          if (!mounted || !current()) return;
           refreshAfterDecodedMessage();
           if (outcome?.v3Inbound?.status ==
               V3ChatInboundStatus.committedReplay) {
-            _showComposerFailureSnackbar(
-                _photoLabel('Immagine già ricevuta', 'Image already received'));
+            _showComposerFailureSnackbar(PhotoLabel.duplicate.of(context));
             return;
           }
           if (outcome?.kind != DecodeKind.success) {
@@ -473,16 +485,14 @@ extension _ChatImages on ChatViewState {
           return;
         }
         final status = await controller.protocolV3SecurityStatus(recipient);
-        if (!current()) return;
+        if (!mounted || !current()) return;
         if (status == null ||
             status.phase == V3ChatContactSecurityPhase.recoveryRequired) {
           throw StateError('Session unavailable');
         }
         if (status.selectedMode == V3HandshakeMode.maximum &&
             !status.isActive) {
-          _showComposerFailureSnackbar(_photoLabel(
-              'Completa prima la configurazione della modalità Massima.',
-              'Complete Maximum mode setup first.'));
+          _showComposerFailureSnackbar(PhotoLabel.maximum.of(context));
           return;
         }
         if (action == _ImageAction.send) {
@@ -566,7 +576,7 @@ extension _ChatImages on ChatViewState {
               fullLength: body?.length),
           preview: (bytes) => _PhotoPreview(bytes: bytes),
           shareLabel: AppPlatform.isLinux
-              ? _photoLabel('Salva PNG', 'Save PNG')
+              ? PhotoLabel.save.of(context)
               : AppStrings.t(context, 'share'),
         );
         if (approved == null) return;
@@ -609,12 +619,8 @@ extension _ChatImages on ChatViewState {
     } on Object {
       if (mounted && current()) {
         _showComposerFailureSnackbar(action == _ImageAction.receive
-            ? _photoLabel(
-                'Immagine non leggibile per questa chat. Richiedi il PNG originale.',
-                'Cannot read this image in this chat. Ask for the original PNG.')
-            : _photoLabel(
-                'Invio non riuscito. Verifica la sessione e usa una foto JPEG o PNG fino a 16 MiB.',
-                'Could not share. Check the session and use a JPEG or PNG up to 16 MiB.'));
+            ? PhotoLabel.unreadable.of(context)
+            : PhotoLabel.failed.of(context));
       }
     } finally {
       for (final pixels in [

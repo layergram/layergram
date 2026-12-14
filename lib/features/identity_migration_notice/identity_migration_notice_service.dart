@@ -18,6 +18,24 @@ final class IdentityMigrationNoticeTarget {
         protocolVersion: identity.protocolVersion,
       );
 
+  // The legacy key container defaults to v2 even for new and restored
+  // identities. Only existing legacy traffic is evidence of an upgrade.
+  bool hasLegacyHistory(Iterable<MessageRecord> messages,
+      Iterable<int> contactVersions) {
+    if (protocolVersion != 2 || contactVersions.any((v) => v >= 3)) {
+      return false;
+    }
+    var legacy = false;
+    for (final m in messages) {
+      if (m.protocolVersion >= 3) return false;
+      if (m.protocolVersion == 2 &&
+          (m.senderId == identityId || m.recipientId == identityId)) {
+        legacy = true;
+      }
+    }
+    return legacy;
+  }
+
   final String identityId;
   final int protocolVersion;
   final bool persistAcknowledgement;

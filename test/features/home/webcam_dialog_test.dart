@@ -112,6 +112,8 @@ void main() {
   testWidgets('switch and cancel release both cameras without a photo',
       (tester) async {
     final api = _Camera();
+    await tester.binding.setSurfaceSize(const Size(568, 320));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     bool cancelled = false;
     await _launch(tester, api, (value) => cancelled = value == null);
     expect(find.text('preview 0'), findsOneWidget);

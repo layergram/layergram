@@ -307,3 +307,11 @@ available Layergram feature.
 - [../THREAT_MODEL.md](../THREAT_MODEL.md) — user-facing threat model, "Forward Secrecy" section
 - `lib/core/crypto/fs_*.dart` — implementation
 - `test/core/crypto/`, `test/ui/` — FS test suites
+
+## Images and first sends
+
+Normal mode can exchange [images](IMAGE_CARRIERS_V3.md) during bootstrap.
+An authenticated first image does not establish forward secrecy. Sending
+several items in one direction is not a substitute for replies. Inspect
+session state, not a threshold. When testing, vary text, compact photos,
+full-resolution attachments and their order. See the [physical protocol](../tool/qa/TRANSPORT_FIXTURES.md#physical-camera-round-trips-before-release).

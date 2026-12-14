@@ -11,15 +11,23 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(camera, null));
 
+  test('read-only engine frames can be wiped after capture', () {
+    final original = Uint8List.fromList([0xff, 0xd8, 0xff]).asUnmodifiableView();
+    final frame = PrivatePhoto.writableFrame(original);
+    expect(frame, orderedEquals(original));
+    frame.fillRange(0, frame.length, 0);
+    expect(frame, everyElement(0));
+  });
+
   test('camera JPEG feeds the photo encoder without a path', () async {
     final photo = img.Image(width: 128, height: 96);
     photo.exif.imageIfd.make = 'private';
     messenger.setMockMethodCallHandler(camera, (call) async {
       expect(call.method, 'capture');
-      expect(call.arguments, {'label': 'Scatta foto'});
+      expect(call.arguments, {'label': 'Scatta foto', 'switchLabel': 'Cambia fotocamera'});
       return img.encodeJpg(photo);
     });
-    final bytes = await PrivatePhoto.capture('Scatta foto');
+    final bytes = await PrivatePhoto.capture('Scatta foto', switchLabel: 'Cambia fotocamera');
     final preview = ImagePayload.preview(ImagePayload.prepare(bytes!))!;
     expect(img.decodeJpg(preview)!.exif.imageIfd.make, isNull);
   });

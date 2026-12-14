@@ -3,7 +3,7 @@
 **Privacy-first encrypted messaging — transport agnostic, fully local, with no Layergram message relay.**
 
 Layergram is the official open-source Layergram app built with Flutter.
-It lets users encrypt sensitive content locally and share it through **any** existing text-based communication channel — WhatsApp, Telegram, Signal, iMessage, email, social networks, or any other platform that preserves Unicode text.
+It lets users encrypt sensitive content locally and share it through an existing text-based communication channel — WhatsApp, Telegram, Signal, iMessage, email, social networks, or any other platform that preserves Unicode text.
 
 The **Layergram system keyboard for Android and iOS** brings this workflow into
 the apps you already use: compose an encrypted message or read an incoming one
@@ -51,8 +51,8 @@ for setup, supported operations, and platform requirements.
 
 Layergram 2.0 activates the intentionally incompatible protocol v3 with hybrid
 post-quantum protection. It combines X25519 with ML-KEM-768, keeps Layergram
-serverless and transport-agnostic, and carries messages through the same three
-user-facing forms: direct text, deep link, and zero-width steganography.
+serverless and transport-agnostic, and supports direct text, deep links,
+zero-width text steganography and encrypted image carriers.
 
 In Normal mode, initial text messages can use an explicitly classified identity-key
 bootstrap while the hybrid session is negotiated through ordinary messages.
@@ -61,12 +61,19 @@ These initial messages are classically encrypted and authenticated, but have
 shield remains gray after the conversation becomes active. Maximum mode still
 requires its hybrid session before application data can be sent.
 
-**Experimental encrypted photos** are available from the image menu in a v3
-chat. Both peers need this branch. Normal mode can send a reduced photo
-immediately with a fresh ML-KEM-768 encapsulation and identity X25519.
-The first photo has no session forward secrecy. Later photos use the
-established v3 ratchet. See [encrypted photos](docs/ENCRYPTED_IMAGES.md)
-for transport limits, the wire format and the security review still needed.
+**Encrypted photos and document scans** are an experimental v3 extension.
+Open a compatible chat and tap the image icon. Choose an image, scan a page,
+or take a new photo with either available camera. Review the secret, choose
+a grid or a public cover, then send the exported PNG as a **file**. On the
+other phone, open the image menu in the sender's chat and select the PNG.
+Use a client with image support on both sides. A v3 identity by itself is
+insufficient. Clients without the extension can still exchange text.
+
+Normal mode can send a first photo without waiting for a reply. This uses
+identity X25519 and fresh ML-KEM-768 encapsulation, without session forward
+secrecy. Maximum requires an established session and confirmed device.
+Read the [photo guide](docs/ENCRYPTED_IMAGES.md), [wire specification](specs/IMAGE_CARRIERS_V3.md)
+and [transport checks](tool/qa/TRANSPORT_FIXTURES.md#physical-camera-round-trips-before-release).
 
 **Protocol v3 is active in Layergram 2.0 and later.** Its security design,
 implementation, test evidence, migration contract, and release tooling remain
@@ -104,11 +111,23 @@ be shared with a contact.
 | Platform | Status |
 |----------|--------|
 | Android  | Ready |
-| iOS      | Ready |
+| iOS      | Ready, including iPhone Duo (inner and outer displays) |
 | macOS    | Ready |
 | Windows  | Ready |
 | Linux    | Compilable from source |
 | Web      | Not distributed in this release |
+
+### iPhone Duo
+
+Build with Xcode 27.1 or later for native fold handling. Layergram uses the
+iPhone device family, all four orientations, and a resizable scene. The app
+uses the full window when open. During a partial fold, the messaging UI and
+camera stay within one continuous region. Check the built app with
+`python3 tool/check_iphone_duo.py build/ios/iphonesimulator/Runner.app`.
+
+The [App Store Connect screenshot requirements](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
+describe the separate submission step for the iPhone Duo badge. Capture the
+shipping UI on the inner and outer displays with test data.
 
 ## Key Features
 
@@ -245,7 +264,7 @@ automated checks. It specifies when the three-device manual matrix is needed.
 Protocol v3 uses a native Rust SCKA backend. The default native ABI is
 deliberately fail-closed, so a plain `flutter run` is not a functional
 protocol-v3 build. To compile the active backend from this repository and
-package it into an Android build. Use JDK 17 or 21 and install Android SDK
+package it into an Android build, use JDK 17 or 21 and install Android SDK
 Platform 36, NDK 28.2.13676358 and CMake 3.22.1 in Android Studio's SDK Manager.
 Set `ANDROID_HOME` to your own SDK location and make `sdkmanager` available on
 `PATH`. The equivalent SDK Manager command is:
@@ -256,11 +275,26 @@ sdkmanager "platform-tools" "platforms;android-36" \
 sdkmanager --licenses
 ```
 
-Then, from the repository root:
+For a local APK, run the following in Bash from the repository root after
+installing the SDK components above. The helper selects Rust only for this
+process, checks the lockfiles, prepares the native backend and builds the app.
+The first build needs internet access to populate package and Gradle caches.
 
 ```bash
 rustup toolchain install 1.87.0 --profile minimal
-rustup override set 1.87.0
+rustup target add --toolchain 1.87.0 aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+bash tool/build_android.sh
+```
+
+If you want to run the individual steps instead, use the following commands
+after `flutter pub get --enforce-lockfile`. Let Flutter register release
+plugins during the APK build. Using `--no-pub` after a development build can
+leave a reference to the test-only integration plugin.
+
+
+```bash
+rustup toolchain install 1.87.0 --profile minimal
+export RUSTUP_TOOLCHAIN=1.87.0
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo fetch --locked --manifest-path native/layergram_scka/Cargo.toml
 tool/pq/prepare_scka_packaged_android.sh
@@ -296,6 +330,8 @@ dart doc
 ```
 
 ## Specifications
+
+- [Encrypted image carriers](specs/IMAGE_CARRIERS_V3.md)
 
 - [Layergram Message Format (LMF)](specs/LAYERGRAM_MESSAGE_FORMAT.md)
 - [Forward Secrecy](specs/FORWARD_SECRECY.md)

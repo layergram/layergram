@@ -117,6 +117,32 @@ void main() {
     expect(find.text('Protect your private key'), findsOneWidget);
   }
 
+  testWidgets('restore survives rotation and a short keyboard viewport',
+      (tester) async {
+    await pumpOnboarding(tester, const Size(466, 678));
+    await tester.tap(find.text('Restore identity'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Alice');
+    await tester.enterText(find.byType(TextField).last, 'test input');
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final size in const [
+      Size(951, 669),
+      Size(678, 466),
+      Size(568, 320),
+      Size(320, 568)
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 154);
+      tester.platformDispatcher.textScaleFactorTestValue =
+          size.width < 640 ? 1.5 : 1;
+      await tester.pumpAndSettle();
+      expect(find.text('Alice'), findsOneWidget);
+      expect(find.text('test input'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('makes create the clear first-time path on mobile',
       (tester) async {
     await pumpOnboarding(tester, const Size(390, 844));

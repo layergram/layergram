@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'photo_label.dart';
 import 'private_image_scope.dart';
 import 'package:image/image.dart' as img;
 
@@ -48,11 +49,15 @@ Uint8List webcamJpeg(CameraImageData frame) {
   }
 }
 
-Future<Uint8List?> showWebcamDialog(BuildContext context,
-        {CameraPlatform? camera, PrivateImageScope? scope}) =>
+Future<Uint8List?> showWebcamDialog(
+  BuildContext context, {
+  CameraPlatform? camera,
+  PrivateImageScope? scope,
+}) =>
     (scope ?? PrivateImageScope()).show<Uint8List>(
-        context: context,
-        builder: (_) => _WebcamDialog(camera ?? CameraPlatform.instance));
+      context: context,
+      builder: (_) => _WebcamDialog(camera ?? CameraPlatform.instance),
+    );
 
 class _WebcamDialog extends StatefulWidget {
   const _WebcamDialog(this.camera);
@@ -73,9 +78,6 @@ class _WebcamDialogState extends State<_WebcamDialog>
   bool _failed = false;
   bool _closing = false;
   final _events = <StreamSubscription<CameraEvent>>[];
-
-  String _label(String it, String en) =>
-      Localizations.localeOf(context).languageCode == 'it' ? it : en;
 
   @override
   void initState() {
@@ -146,29 +148,40 @@ class _WebcamDialogState extends State<_WebcamDialog>
       if (_devices.isEmpty) _devices = await _api.availableCameras();
       if (_closing) return;
       if (_devices.isEmpty) return _error();
-      final id = await _api.createCamera(_devices[index], ResolutionPreset.high,
-          enableAudio: false);
+      final id = await _api.createCamera(
+        _devices[index],
+        ResolutionPreset.high,
+        enableAudio: false,
+      );
       if (_closing) {
         await _api.dispose(id);
         return;
       }
       _id = id;
-      _events.add(_api.onCameraInitialized(id).listen((event) {
-        if (!_closing &&
-            _id == id &&
-            event.previewWidth > 0 &&
-            event.previewHeight > 0) {
-          setState(() => _aspect = event.previewWidth / event.previewHeight);
-        }
-      }));
-      _events.add(_api.onCameraError(id).listen((_) {
-        if (_id == id) _error();
-      }));
-      _events.add(_api.onCameraClosing(id).listen((_) {
-        if (_id == id) _error();
-      }));
-      await _api.initializeCamera(id,
-          imageFormatGroup: ImageFormatGroup.bgra8888);
+      _events.add(
+        _api.onCameraInitialized(id).listen((event) {
+          if (!_closing &&
+              _id == id &&
+              event.previewWidth > 0 &&
+              event.previewHeight > 0) {
+            setState(() => _aspect = event.previewWidth / event.previewHeight);
+          }
+        }),
+      );
+      _events.add(
+        _api.onCameraError(id).listen((_) {
+          if (_id == id) _error();
+        }),
+      );
+      _events.add(
+        _api.onCameraClosing(id).listen((_) {
+          if (_id == id) _error();
+        }),
+      );
+      await _api.initializeCamera(
+        id,
+        imageFormatGroup: ImageFormatGroup.bgra8888,
+      );
       if (!_closing && _id == id) setState(() => _busy = false);
     } on Object {
       _error();
@@ -209,46 +222,87 @@ class _WebcamDialogState extends State<_WebcamDialog>
   @override
   Widget build(BuildContext context) {
     final id = _id;
-    return AlertDialog(
-      title: Row(children: [
+    final title = Row(
+      children: [
         const Expanded(child: Text('Webcam')),
         if (_devices.length > 1)
           IconButton(
-              tooltip: _label('Cambia webcam', 'Switch webcam'),
-              onPressed:
-                  _busy ? null : () => _open((_selected + 1) % _devices.length),
-              icon: const Icon(Icons.cameraswitch_outlined)),
-      ]),
-      content: SizedBox(
-          width: 560,
-          height: 340,
-          child: Center(
-            child: _failed
-                ? Text(_label(
-                    'Webcam non disponibile. Controlla i permessi o scegli un’altra webcam.',
-                    'Webcam unavailable. Check permissions or switch cameras.'))
-                : _busy || id == null
-                    ? const CircularProgressIndicator()
-                    : AspectRatio(
-                        aspectRatio: _aspect, child: _api.buildPreview(id)),
-          )),
-      actions: [
-        TextButton(
-            onPressed: () => _finish(null),
-            child: Text(MaterialLocalizations.of(context).cancelButtonLabel)),
-        if (_failed)
-          FilledButton(
-              onPressed: () {
-                _devices = const [];
-                _open(0);
-              },
-              child: Text(_label('Riprova', 'Retry')))
-        else
-          FilledButton.icon(
-              onPressed: _busy ? null : _capture,
-              icon: const Icon(Icons.camera_alt_outlined),
-              label: Text(_label('Scatta foto', 'Take photo'))),
+            tooltip: PhotoLabel.switchWebcam.of(context),
+            onPressed:
+                _busy ? null : () => _open((_selected + 1) % _devices.length),
+            icon: const Icon(Icons.cameraswitch_outlined),
+          ),
       ],
+    );
+    final preview = Center(
+      child: _failed
+          ? Text(PhotoLabel.webcamUnavailable.of(context))
+          : _busy || id == null
+              ? const CircularProgressIndicator()
+              : AspectRatio(aspectRatio: _aspect, child: _api.buildPreview(id)),
+    );
+    final actions = <Widget>[
+      TextButton(
+        onPressed: () => _finish(null),
+        child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+      ),
+      if (_failed)
+        FilledButton(
+          onPressed: () {
+            _devices = const [];
+            _open(0);
+          },
+          child: Text(PhotoLabel.retry.of(context)),
+        )
+      else
+        FilledButton.icon(
+          onPressed: _busy ? null : _capture,
+          icon: const Icon(Icons.camera_alt_outlined),
+          label: Text(PhotoLabel.take.of(context)),
+        ),
+    ];
+    return Dialog(
+      insetPadding: const EdgeInsets.all(12),
+      constraints: const BoxConstraints(maxWidth: 760, maxHeight: 540),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            if (bounds.maxWidth >= 460 && bounds.maxHeight < 410) {
+              return Row(
+                children: [
+                  Expanded(child: preview),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 180,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          title,
+                          const SizedBox(height: 12),
+                          ...actions,
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                title,
+                Expanded(child: preview),
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: SingleChildScrollView(
+                    child: OverflowBar(children: actions),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

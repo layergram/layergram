@@ -6,6 +6,22 @@ The format is inspired by Keep a Changelog and reflects the public GitHub Releas
 
 ## [Unreleased]
 
+### Added
+- Encrypted v3 photos and page scans, grid and photographic carriers,
+  reduced and normalized full-resolution delivery, and public cover review.
+- Front and rear camera switching on supported phones and camera handoff
+  from the optional system keyboard.
+- A one-time introduction to the image menu, an Android source-build helper
+  and a physical transport test matrix with compression and replay checks.
+
+### Changed
+- Keep composer actions aligned on compact phones, preserve drafts across
+  foldable layouts and localize image controls and onboarding.
+- Suppress migration reminders without eligible v2 history. Separate local
+  history clearing, identity removal and installation reset.
+- Protect stored history with segmented, padded encrypted records and
+  invalidate stale access when the active context changes.
+
 ## [2.0.6+34] - 2026-10-01
 
 ### Fixed

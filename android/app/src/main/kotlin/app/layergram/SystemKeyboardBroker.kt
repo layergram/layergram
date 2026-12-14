@@ -14,6 +14,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.security.SecureRandom
+import java.security.MessageDigest
 
 /** One contact as displayed by the chooser; never inferred from the host app. */
 data class BrokerContact(val id: String, val name: String, val fingerprint: String, val securityPhase: String? = null)
@@ -157,6 +158,30 @@ object SystemKeyboardBroker {
     if (!KeyboardAutonomousHost.isRunning) revokeCurrentEditor()
   }
 
+  // Private, one-shot handoff within this process. No recipient data in intents.
+  private var photoRequest: Pair<Long, Map<String, String>>? = null
+
+  fun requestPhoto(contact: BrokerContact, camera: Boolean): Boolean {
+    if (!isEditorUsableNow()) return false
+    val binding = MessageDigest.getInstance("SHA-256")
+      .digest("${contact.id}\n${contact.fingerprint}".toByteArray(Charsets.UTF_8))
+    val request = mapOf("contact" to android.util.Base64.encodeToString(binding, android.util.Base64.NO_WRAP),
+      "source" to if (camera) "camera" else "file")
+    photoRequest = SystemClock.elapsedRealtime() to request
+    return true
+  }
+
+  fun cancelPhotoRequest() { photoRequest = null }
+
+  private fun takePhotoRequest(): Map<String, String>? {
+    val request = photoRequest ?: return null
+    photoRequest = null
+    return request.second.takeIf {
+      readConfiguredState() && !isKeyguardLocked() &&
+        SystemClock.elapsedRealtime() - request.first in 0L..60000L
+    }
+  }
+
   fun isEnabled(): Boolean = enabled
 
   fun hasEditorGeneration(): Boolean = editorSession.generation != null
@@ -175,6 +200,7 @@ object SystemKeyboardBroker {
           result.error("invalid_arguments", "configure requires an enabled boolean.", null)
           return
         }
+        if (!requested) cancelPhotoRequest()
         val autonomous = (call.arguments as? Map<*, *>)?.get("autonomous") == true
         appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()
           ?.putBoolean("system_keyboard_autonomous", autonomous)?.commit()
@@ -188,6 +214,7 @@ object SystemKeyboardBroker {
       }
       "openSettings" -> result.success(openSettingsInternal())
       "isSupported" -> result.success(true)
+      "takePhotoRequest" -> result.success(takePhotoRequest())
       "readEnabled" -> result.success(readConfiguredState())
       "diagnosticStage" -> {
         // The Dart diagnostic build emits fixed stage names only. This private

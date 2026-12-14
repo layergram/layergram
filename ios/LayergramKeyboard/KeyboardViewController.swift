@@ -166,7 +166,7 @@ final class KeyboardViewController: UIInputViewController {
         case space, returnKey, deleteKey
         case contacts, searchContacts, clearSearch, clearSecretMessage, doneSearching, paste, encryptInsert, pasteDecrypt
         case confirm, cancel, newMessage, recipient, secretMessage, window, fingerprint, previewTitle, compose, readMessage
-        case globeSwitch
+        case globeSwitch, takePhoto, choosePhoto, continuePhoto, finishText
         case confirmPrompt, emptyDraftHint
         case minimumSystem, openApp, unavailable, noFullAccess
         case starting, sessionActive, waiting, exported, sessionExpired
@@ -191,6 +191,22 @@ final class KeyboardViewController: UIInputViewController {
         /// missing translation is a compile-time gap, not a silent raw key.
         static func string(_ key: StringKey, in language: Language) -> String {
             switch key {
+            case .takePhoto:
+                if language == .italian { return "Scatta foto da cifrare" }
+                if language == .spanish { return "Tomar foto para cifrar" }
+                return "Take encrypted photo"
+            case .choosePhoto:
+                if language == .italian { return "Scegli foto da cifrare" }
+                if language == .spanish { return "Elegir foto para cifrar" }
+                return "Choose photo to encrypt"
+            case .continuePhoto:
+                if language == .italian { return "Apri Layergram per la foto" }
+                if language == .spanish { return "Abre Layergram para la foto" }
+                return "Open Layergram for photo"
+            case .finishText:
+                if language == .italian { return "Completa prima il testo" }
+                if language == .spanish { return "Termina primero el texto" }
+                return "Finish your text first"
             case .space:
                 if language == .italian { return "spazio" }
                 if language == .spanish { return "espacio" }
@@ -575,6 +591,7 @@ final class KeyboardViewController: UIInputViewController {
     private let composeRow = UIStackView()
     private let recipientLabel = UILabel()
     private let recipientRow = UIStackView()
+    private let photoButtons = UIStackView()
     private let windowLabel = UILabel()
     private let previewLabel = UILabel()
     private let previewScroll = UIScrollView()
@@ -3126,6 +3143,17 @@ final class KeyboardViewController: UIInputViewController {
         recipientRow.isLayoutMarginsRelativeArrangement = true
         recipientRow.layoutMargins = UIEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
         recipientRow.addArrangedSubview(recipientLabel)
+        for camera in [false, true] {
+            let button = UIButton(type: .system)
+            button.tag = camera ? 1 : 0
+            button.accessibilityIdentifier = camera ? "layergram.action.camera" : "layergram.action.photo"
+            button.accessibilityLabel = Copy.string(camera ? .takePhoto : .choosePhoto, in: locale)
+            button.setImage(UIImage(systemName: camera ? "camera" : "photo.on.rectangle"), for: .normal)
+            button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            button.addTarget(self, action: #selector(requestPhoto(_:)), for: .touchUpInside)
+            photoButtons.addArrangedSubview(button)
+        }
+        recipientRow.addArrangedSubview(photoButtons)
         let header = UIStackView(arrangedSubviews: [statusRow, recipientRow])
         header.axis = .vertical
         header.spacing = 5
@@ -3238,7 +3266,7 @@ final class KeyboardViewController: UIInputViewController {
             // the same render pass.
             let recipientExtraHeight = recipientRow.isHidden ? 0 : max(
                 Self.selectedRecipientMinimumExtraHeight,
-                ceil(recipientLabel.intrinsicContentSize.height)
+                max(ceil(recipientLabel.intrinsicContentSize.height), photoButtons.isHidden ? 0 : 38)
                     + recipientRow.layoutMargins.top + recipientRow.layoutMargins.bottom + 5)
             target = Self.preferredHeight
                 + (displayedSender == nil ? 0 : Self.actionBarMinimumHeight + 6)
@@ -3278,6 +3306,7 @@ final class KeyboardViewController: UIInputViewController {
             : Copy.string(.pasteDecrypt, in: locale)
         updateDraftCaret()
         draftView.accessibilityLabel = nil
+        photoButtons.isHidden = surface != .keys || !policy.hasSelection
         if let name = pendingSelection?.name {
             recipientLabel.attributedText = Self.contactHeading(
                 name, font: recipientLabel.font,
@@ -4359,6 +4388,22 @@ final class KeyboardViewController: UIInputViewController {
         default:
             break
         }
+    }
+
+    @objc private func requestPhoto(_ sender: UIButton) {
+        guard surface == .keys, hasFullAccess, operation == nil,
+              policy.liveControl(snapshot()), policy.hasSelection,
+              let contact = pendingSelection, let group = appGroupIdentifier else { return }
+        guard draft.isEmpty else {
+            status = Copy.string(.finishText, in: locale)
+            render()
+            return
+        }
+        let queued = KeyboardPhotoRequest.enqueue(group: group, id: contact.id,
+            fingerprint: contact.fingerprint, camera: sender.tag == 1)
+        status = Copy.string(queued ? .continuePhoto : .unavailable, in: locale)
+        render()
+        UIAccessibility.post(notification: .announcement, argument: status)
     }
 
     @objc private func tapContacts() {

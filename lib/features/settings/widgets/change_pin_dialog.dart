@@ -34,7 +34,7 @@ class ChangePinDialog {
     final t = AppStrings.t;
     // Step 1: Verify current PIN
     final currentPinController = TextEditingController();
-    
+
     final verifyCurrentPin = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -55,9 +55,11 @@ class ChangePinDialog {
 
         return CallbackShortcuts(
           bindings: {
-            const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(false),
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).pop(false),
           },
           child: AlertDialog(
+            scrollable: true,
             title: Text(t(context, 'changePin')),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -89,75 +91,76 @@ class ChangePinDialog {
         );
       },
     );
-    
+
     if (verifyCurrentPin != true) return null;
-    
+
     // Step 2: Enter new PIN
     if (!context.mounted) return null;
-    
+
     String pin = '';
     String confirm = '';
-    
+
     final newPin = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) {
-          void submitStep2() {
-            if (pin.isEmpty || pin != confirm) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(t(context, 'pinMismatch'))),
-              );
-              return;
-            }
-            Navigator.of(context).pop(pin);
+      builder: (context) => StatefulBuilder(builder: (context, setState) {
+        void submitStep2() {
+          if (pin.isEmpty || pin != confirm) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(t(context, 'pinMismatch'))),
+            );
+            return;
           }
+          Navigator.of(context).pop(pin);
+        }
 
-          return CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
-            },
-            child: AlertDialog(
-              title: Text(t(context, 'enterNewPin')),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    autofocus: true,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.next,
-                    decoration: InputDecoration(labelText: t(context, 'newPin')),
-                    onChanged: (v) => pin = v,
-                    onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.done,
-                    decoration: InputDecoration(labelText: t(context, 'confirmPin')),
-                    onChanged: (v) => confirm = v,
-                    onSubmitted: (_) => submitStep2(),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(t(context, 'cancel')),
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).pop(),
+          },
+          child: AlertDialog(
+            scrollable: true,
+            title: Text(t(context, 'enterNewPin')),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  autofocus: true,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(labelText: t(context, 'newPin')),
+                  onChanged: (v) => pin = v,
+                  onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                 ),
-                TextButton(
-                  onPressed: submitStep2,
-                  child: Text(t(context, 'confirm')),
+                const SizedBox(height: 8),
+                TextField(
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  decoration:
+                      InputDecoration(labelText: t(context, 'confirmPin')),
+                  onChanged: (v) => confirm = v,
+                  onSubmitted: (_) => submitStep2(),
                 ),
               ],
             ),
-          );
-        }
-      ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(t(context, 'cancel')),
+              ),
+              TextButton(
+                onPressed: submitStep2,
+                child: Text(t(context, 'confirm')),
+              ),
+            ],
+          ),
+        );
+      }),
     );
-    
+
     return newPin;
   }
 }

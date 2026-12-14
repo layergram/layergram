@@ -15,6 +15,13 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
+import androidx.core.util.Consumer
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -28,6 +35,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
   private var channel: MethodChannel? = null
   private var pending: MethodChannel.Result? = null
   private var dialog: Dialog? = null
+  private var switchLabel = ""
   private var shutterLabel = ""
   private var protectPreview = true
 
@@ -51,6 +59,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
           pending != null -> result.error("busy", null, null)
           else -> {
             pending = result
+            switchLabel = call.argument<String>("switchLabel") ?: "Switch camera"
             shutterLabel = call.argument<String>("label") ?: "Take photo"
             if (permitted()) open() else {
               host.requestPermissions(arrayOf(Manifest.permission.CAMERA), permissionCode)
@@ -108,39 +117,93 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
       setText(android.R.string.cancel)
       setOnClickListener { screen.cancel() }
     }
+    val flip = android.widget.ImageButton(host).apply {
+      setImageResource(app.layergram.R.drawable.ic_flip_lens)
+      contentDescription = switchLabel
+      visibility = android.view.View.GONE
+      isEnabled = false
+      minimumWidth = (48 * resources.displayMetrics.density).toInt()
+      minimumHeight = minimumWidth
+    }
     val controls = LinearLayout(host).apply {
       gravity = Gravity.CENTER
       addView(cancel)
       addView(shutter)
+      addView(flip)
     }
-    screen.setContentView(LinearLayout(host).apply {
+    val root = LinearLayout(host).apply {
       orientation = LinearLayout.VERTICAL
+      setBackgroundColor(Color.BLACK)
       addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
       addView(controls, LinearLayout.LayoutParams(-1, -2))
-    })
+    }
+    screen.setContentView(root)
+    val tracker = WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(host))
+    var division: FoldingFeature? = null
+    val density = host.resources.displayMetrics.density
+    fun layoutPreview() {
+      if (root.width == 0 || root.height == 0) return
+      val position = IntArray(2)
+      root.getLocationInWindow(position)
+      val safe = ViewCompat.getRootWindowInsets(root)?.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      val left = ((safe?.left ?: 0) - position[0]).coerceAtLeast(0)
+      val top = ((safe?.top ?: 0) - position[1]).coerceAtLeast(0)
+      var right = safe?.right ?: 0
+      var bottom = safe?.bottom ?: 0
+      division?.let { fold ->
+        val x = fold.bounds.left - position[0]
+        val y = fold.bounds.top - position[1]
+        if (fold.orientation == FoldingFeature.Orientation.VERTICAL && x in 1 until root.width) {
+          right = maxOf(right, root.width - x)
+        } else if (fold.orientation == FoldingFeature.Orientation.HORIZONTAL && y in 1 until root.height) {
+          bottom = maxOf(bottom, root.height - y)
+        }
+      }
+      root.setPadding(left, top, right, bottom)
+      val width = root.width - left - right
+      val side = width > root.height - top - bottom && width >= 460 * density
+      val axis = if (side) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+      if (root.orientation != axis) {
+        root.orientation = axis
+        controls.orientation = if (side) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        preview.layoutParams = if (side) LinearLayout.LayoutParams(0, -1, 1f)
+          else LinearLayout.LayoutParams(-1, 0, 1f)
+        controls.layoutParams = if (side) LinearLayout.LayoutParams((136 * density).toInt(), -1)
+          else LinearLayout.LayoutParams(-1, -2)
+      }
+    }
+    val onLayout = Consumer<WindowLayoutInfo> { info ->
+      division = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull { it.isSeparating }
+      if (dialog === screen) layoutPreview()
+    }
+    root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutPreview() }
+    ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+      root.post { layoutPreview() }
+      insets
+    }
     screen.setOnCancelListener { if (dialog === screen) finish() }
     screen.show()
     val worker = Executors.newSingleThreadExecutor()
     var capturing = false
     var frame: Bitmap? = null
     var provider: ProcessCameraProvider? = null
-    val analysis = ImageAnalysis.Builder()
-      .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-      .setTargetRotation(preview.display.rotation)
-      .setOutputImageRotationEnabled(true)
-      .build()
+    var active: ImageAnalysis? = null
     screen.setOnDismissListener {
-      analysis.clearAnalyzer()
-      provider?.unbind(analysis)
+      tracker.removeWindowLayoutInfoListener(onLayout)
+      active?.let { it.clearAnalyzer(); provider?.unbind(it) }
+      active = null
       worker.shutdown()
       preview.setImageDrawable(null)
       frame = null
     }
+    tracker.addWindowLayoutInfoListener(host, main, onLayout)
     shutter.setOnClickListener {
       val photo = frame ?: return@setOnClickListener
       capturing = true
       shutter.isEnabled = false
-      analysis.clearAnalyzer()
+      flip.isEnabled = false
+      active?.clearAnalyzer()
       worker.execute {
         val jpeg = runCatching {
           val output = object : ByteArrayOutputStream() {
@@ -165,42 +228,76 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
       }
     }
     preview.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-      view.display?.let { analysis.targetRotation = it.rotation }
+      view.display?.let { active?.targetRotation = it.rotation }
     }
-    var lastFrame = 0L
-    analysis.setAnalyzer(worker) { image ->
-      try {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastFrame >= 66) {
-          lastFrame = now
-          val bitmap = image.toBitmap()
-          main.execute {
-            if (dialog === screen && !capturing) {
-              frame = bitmap
-              preview.setImageBitmap(bitmap)
-              shutter.isEnabled = true
+    fun bind(camera: ProcessCameraProvider, front: Boolean) {
+      flip.isEnabled = false
+      shutter.isEnabled = false
+      frame = null
+      preview.setImageDrawable(null)
+      preview.scaleX = if (front) -1f else 1f
+      active?.let { it.clearAnalyzer(); camera.unbind(it) }
+      val analysis = ImageAnalysis.Builder()
+        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+        // A dialog's ImageView may not be attached until the first layout.
+        // The layout listener below keeps rotation current after attachment.
+        .setTargetRotation(preview.display?.rotation
+          ?: host.window.decorView.display?.rotation ?: android.view.Surface.ROTATION_0)
+        .setOutputImageRotationEnabled(true)
+        .build()
+      active = analysis
+      // Bound the queue even when the main thread is slow to draw the preview.
+      val pendingFrame = java.util.concurrent.atomic.AtomicBoolean(false)
+      var lastFrame = 0L
+      analysis.setAnalyzer(worker) { image ->
+        try {
+          val now = SystemClock.elapsedRealtime()
+          if (now - lastFrame >= 66 && pendingFrame.compareAndSet(false, true)) {
+            lastFrame = now
+            val bitmap = image.toBitmap()
+            main.execute {
+              pendingFrame.set(false)
+              if (dialog === screen && active === analysis && !capturing) {
+                frame = bitmap
+                preview.setImageBitmap(bitmap)
+                shutter.isEnabled = true
+                flip.isEnabled = true
+              }
             }
           }
+        } catch (_: Exception) {
+          main.execute { if (dialog === screen && active === analysis) finish(error = "capture") }
+        } finally {
+          image.close()
         }
-      } catch (_: Exception) {
-        main.execute { if (dialog === screen) finish(error = "capture") }
-      } finally {
-        image.close()
       }
+      val lens = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+      camera.bindToLifecycle(host, lens, analysis)
+      flip.setOnClickListener {
+        try {
+          bind(camera, !front)
+        } catch (_: Exception) {
+          finish(error = "unavailable")
+        }
+      }
+      preview.postDelayed({
+        if (dialog === screen && active === analysis && frame == null) finish(error = "unavailable")
+      }, 30000)
     }
     // Fail closed on camera contention or a disabled camera with no frames.
     preview.postDelayed({
-      if (dialog === screen && frame == null) finish(error = "unavailable")
-    }, 10000)
+      if (dialog === screen && provider == null) finish(error = "unavailable")
+    }, 30000)
     val future = ProcessCameraProvider.getInstance(host)
     future.addListener({
       if (dialog === screen) {
         try {
           val camera = future.get()
           provider = camera
-          val lens = if (camera.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
-            CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
-          camera.bindToLifecycle(host, lens, analysis)
+          val back = camera.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
+          val front = camera.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+          if (back && front) flip.visibility = android.view.View.VISIBLE
+          bind(camera, !back)
         } catch (_: Exception) {
           finish(error = "unavailable")
         }

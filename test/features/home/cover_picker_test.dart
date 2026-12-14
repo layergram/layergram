@@ -31,7 +31,13 @@ void main() {
     });
   }
 
-  for (final size in [const Size(360, 640), const Size(1200, 800)]) {
+  for (final size in [
+    const Size(360, 640),
+    const Size(568, 320),
+    const Size(678, 466),
+    const Size(951, 669),
+    const Size(1200, 800)
+  ]) {
     testWidgets('cover selection and cancellation at $size', (tester) async {
       await tester.binding.setSurfaceSize(size);
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -64,6 +70,35 @@ void main() {
       expect(result, isNull);
     });
   }
+
+  testWidgets('choose or capture a cover after opening the inner display',
+      (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    ({CoverSource source, CoverMode mode})? picked;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () async {
+                      picked = await showCoverPicker(context);
+                    },
+                    child: const Text('pick'))))));
+    for (final entry in {
+      'Take cover photo': CoverSource.camera,
+      'Choose a photo': CoverSource.file
+    }.entries) {
+      await tester.binding.setSurfaceSize(const Size(466, 678));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('pick'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('PNG only'));
+      await tester.binding.setSurfaceSize(const Size(951, 669));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry.key));
+      await tester.pumpAndSettle();
+      expect(picked, (source: entry.value, mode: CoverMode.exact));
+    }
+  });
 
   testWidgets('review changes the cover only and shares the last approved PNG',
       (tester) async {

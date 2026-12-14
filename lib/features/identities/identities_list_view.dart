@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/crypto/models.dart';
 import '../../core/providers.dart';
 import '../../l10n/app_strings.dart';
+import '../../ui/adaptive_layout.dart';
 import '../../ui/passphrase_button.dart';
 import '../contact_verification/contact_verification_view.dart';
 import '../contact_verification/contact_verification_actions.dart';
@@ -121,7 +122,7 @@ class _IdentitiesListViewState extends ConsumerState<IdentitiesListView> {
   @override
   Widget build(BuildContext context) {
     final t = AppStrings.t;
-    final isWide = MediaQuery.of(context).size.width >= 980;
+    final isWide = AdaptiveLayout.split(context);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -155,7 +156,9 @@ class _IdentitiesListViewState extends ConsumerState<IdentitiesListView> {
           }
 
           final listContent = identities.isEmpty
-              ? Center(child: Text(t(context, 'noIdentitiesYet')))
+              ? Center(
+                  child: Text(t(context,
+                      query.isEmpty ? 'noIdentitiesYet' : 'noResults')))
               : ListView.separated(
                   padding: EdgeInsets.fromLTRB(12, 12, 12, isWide ? 12 : 90),
                   itemCount: identities.length,
@@ -245,12 +248,13 @@ class _IdentitiesListViewState extends ConsumerState<IdentitiesListView> {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(width: 340, child: listView),
+              SizedBox(
+                  width: AdaptiveLayout.listWidth(context), child: listView),
               const VerticalDivider(
                   width: 1, thickness: 1, color: Colors.white24),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                   child: Align(
                     alignment: Alignment.topCenter,
                     child: Card(

@@ -113,9 +113,8 @@ class MyIdentityController {
     return local?.mnemonic;
   }
 
-  Future<Object?> identityQrPayload() async {
-    final local = await getActiveIdentity();
-    if (local == null) return null;
+  /// Encode the already presented identity, including any passphrase selection.
+  Object identityQrPayload(LocalIdentity local) {
     if (local.protocolVersion == V3PublicIdentityCodec.protocolVersion) {
       return V3PublicIdentityCodec.encodeBinary(_decodeV3(local));
     }

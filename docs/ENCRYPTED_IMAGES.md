@@ -1,5 +1,13 @@
 # Encrypted photos • experimental LGI1, LGI2 and LGI3
 
+The [protocol specification](../specs/IMAGE_CARRIERS_V3.md) distinguishes
+message authentication, attachment encryption and cover encoding. The image
+button is highlighted once per installation when an eligible chat first
+opens. The reminder is shared across contacts and identities. Closing the
+chat or updating the app keeps the local flag. Clearing application data
+can reset it. The separate v3 migration notice follows the
+[migration rules](../specs/PROTOCOL_V3_MIGRATION.md).
+
 Both peers need a v3 identity and a client supporting this format. Open the
 contact's chat and use the image menu to select a JPEG or PNG file. Check
 the secret preview before sharing. Only the encrypted PNG goes to the share
@@ -113,7 +121,13 @@ The bundled 1280-pixel Wikimedia Commons previews are available under
 
 ## Take a photo on Android or iOS
 
-Choose **Take photo** in the image menu. Allow camera access, take the shot,
+Choose **Take photo** in the image menu. On phones with front and rear
+cameras, tap the rotating arrows to switch. Wait for the new preview before
+pressing the shutter. A single-camera device hides the switch. If the preview
+stays black, check permission, uncover the lens, close other camera apps and
+reopen the preview. The shutter is disabled while switching or processing.
+The front preview can be mirrored. Check the actual image in the quality
+screen before export. Allow camera access, take the shot,
 check the recipient and secret preview, then confirm sharing. Cancel at the secret
 preview to discard the shot before the send journal is created. The app captures in
 memory and does not request a gallery write, launch an external camera or

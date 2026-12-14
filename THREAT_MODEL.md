@@ -207,3 +207,14 @@ details below apply only to earlier releases and retained historical data.
 ## Reporting security issues
 
 Please follow the instructions in `SECURITY.md`. Reports that intersect the items in **"What Layergram does not protect against"** above are welcome as feedback but are expected to be out-of-scope as vulnerabilities unless they represent a regression from the documented protections.
+
+## Encrypted photos and visible covers
+
+Treat the transport and any visible cover as public. A cover can be replaced
+or compared with a known original. A grid is recognizable. Neither supplies
+deniability, authenticates the visible image or hides transfer timing, size or
+participants. A service can strip, resize, reject or duplicate a file. Compare
+the authenticated contents only. Screenshots, file pickers, the original
+source, recipient devices and retained copies remain separate exposure paths.
+See the [image specification](specs/IMAGE_CARRIERS_V3.md) for the distinction
+between initial message protection and a ratcheted session.

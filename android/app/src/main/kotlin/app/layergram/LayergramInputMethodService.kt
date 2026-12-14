@@ -472,6 +472,18 @@ class LayergramInputMethodService : InputMethodService() {
     recipientName = TextView(this).apply { textSize = 15f; setTextColor(inkColor); tag = "keyboard.recipient" }
     recipientRow!!.addView(recipientShield, LinearLayout.LayoutParams(dp(16), dp(20)).apply { marginEnd = dp(8) })
     recipientRow!!.addView(recipientName, LinearLayout.LayoutParams(0, WRAP, 1f))
+    for (camera in listOf(false, true)) {
+      val button = ImageButton(this).apply {
+        tag = if (camera) "keyboard.camera" else "keyboard.photo"
+        contentDescription = getString(if (camera) R.string.sk_take_photo else R.string.sk_choose_photo)
+        setImageResource(if (camera) android.R.drawable.ic_menu_camera else android.R.drawable.ic_menu_gallery)
+        setColorFilter(inkColor)
+        setBackgroundColor(Color.TRANSPARENT)
+        setPadding(dp(7), dp(7), dp(7), dp(7))
+        setOnClickListener { startPhoto(camera) }
+      }
+      recipientRow!!.addView(button, LinearLayout.LayoutParams(dp(42), dp(40)))
+    }
     root.addView(recipientRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
     val compose = LinearLayout(this).apply {
@@ -885,6 +897,21 @@ class LayergramInputMethodService : InputMethodService() {
   }
 
   // --- compose, insert, acknowledge ---------------------------------------
+
+  private fun startPhoto(camera: Boolean) {
+    if (!requireActiveEditor() || operationInFlight) return
+    val recipient = selectedContact ?: return
+    if (draft.text.isNotEmpty()) { showStatus(R.string.sk_finish_text); return }
+    if (!SystemKeyboardBroker.requestPhoto(recipient, camera)) return
+    try {
+      startActivity(Intent(this, MainActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      })
+    } catch (_: RuntimeException) {
+      SystemKeyboardBroker.cancelPhotoRequest()
+      showStatus(R.string.sk_error_unavailable)
+    }
+  }
 
   private fun requestInsert() {
     if (!requireActiveEditor()) return

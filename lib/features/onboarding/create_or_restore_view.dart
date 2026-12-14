@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../ui/adaptive_dialog.dart';
 import '../../core/crypto/seed_service.dart';
 import '../../core/providers.dart';
 import '../../l10n/app_strings.dart';
@@ -40,6 +41,7 @@ class CreateOrRestoreView extends ConsumerStatefulWidget {
 }
 
 class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
+  final _formKey = GlobalKey();
   final _mnemonicCtrl = TextEditingController();
   final _confirmWordCtrl = TextEditingController();
   final _displayNameCtrl = TextEditingController();
@@ -179,35 +181,24 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
           barrierDismissible: false,
           builder: (dialogContext) {
             final t = AppStrings.t;
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                return AlertDialog(
-                  title: Text(t(dialogContext, 'recoveryPhraseDialogTitle')),
-                  content: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: constraints.maxHeight * 0.7,
-                    ),
-                    child: SingleChildScrollView(
-                      child: _RecoveryPhraseDialogContent(
-                        mnemonic: mnemonic,
-                        targetIndex: targetIndex,
-                        confirmWordController: _confirmWordCtrl,
-                      ),
-                    ),
-                  ),
-                  actions: [
-                    TextButton.icon(
-                      onPressed: _openGettingStartedGuide,
-                      icon: const Icon(Icons.open_in_new),
-                      label: Text(t(dialogContext, 'onboardingGuideCta')),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(true),
-                      child: Text(t(dialogContext, 'recoveryPhraseSavedCta')),
-                    ),
-                  ],
-                );
-              },
+            return AdaptiveDialog(
+              title: Text(t(dialogContext, 'recoveryPhraseDialogTitle')),
+              content: _RecoveryPhraseDialogContent(
+                mnemonic: mnemonic,
+                targetIndex: targetIndex,
+                confirmWordController: _confirmWordCtrl,
+              ),
+              actions: [
+                TextButton.icon(
+                  onPressed: _openGettingStartedGuide,
+                  icon: const Icon(Icons.open_in_new),
+                  label: Text(t(dialogContext, 'onboardingGuideCta')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: Text(t(dialogContext, 'recoveryPhraseSavedCta')),
+                ),
+              ],
             );
           },
         );
@@ -230,6 +221,7 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
             builder: (dialogContext) {
               final t = AppStrings.t;
               return AlertDialog(
+                scrollable: true,
                 title: Text(t(dialogContext, 'wordMismatch')),
                 content: Text(t(dialogContext, 'wordMismatchRetry')),
                 actions: [
@@ -265,6 +257,7 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
       builder: (dialogContext) {
         final t = AppStrings.t;
         return AlertDialog(
+          scrollable: true,
           title: Text(t(dialogContext, 'identityCreatedTitle')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -327,211 +320,241 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTap: _dismissKeyboard,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: Card(
-              margin: const EdgeInsets.all(16),
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.enhanced_encryption_outlined,
-                        color: theme.colorScheme.primary,
-                        size: 34,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              t(context, 'onboardingHeading'),
-                              style: theme.textTheme.titleLarge,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              t(context, 'onboardingIntro'),
-                              style: theme.textTheme.bodyMedium,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  _InlineInfoBanner(
-                    icon: Icons.help_outline,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(t(context, 'onboardingGuideHint')),
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: _openGettingStartedGuide,
-                            icon: const Icon(Icons.open_in_new),
-                            label: Text(t(context, 'onboardingGuideCta')),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    t(context, 'onboardingSubtitle'),
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  SegmentedButton<bool>(
-                    segments: [
-                      ButtonSegment<bool>(
-                        value: false,
-                        label: Text(t(context, 'onboardingModeCreate')),
-                        icon: const Icon(Icons.person_add),
-                      ),
-                      ButtonSegment<bool>(
-                        value: true,
-                        label: Text(t(context, 'onboardingModeRestore')),
-                        icon: const Icon(Icons.restore),
-                      ),
-                    ],
-                    selected: {_isRestoreMode},
-                    onSelectionChanged: _busy
-                        ? null
-                        : (Set<bool> newSelection) {
-                            setState(() {
-                              final newMode = newSelection.first;
-                              if (_isRestoreMode && !newMode) {
-                                _savedMnemonic = _mnemonicCtrl.text.trim();
-                                _mnemonicCtrl.clear();
-                              } else if (!_isRestoreMode &&
-                                  newMode &&
-                                  _savedMnemonic != null) {
-                                _mnemonicCtrl.text = _savedMnemonic!;
-                                _savedMnemonic = null;
-                              }
-                              _isRestoreMode = newMode;
-                            });
-                          },
-                  ),
-                  const SizedBox(height: 12),
-                  _ModeExplanationCard(isRestoreMode: _isRestoreMode),
-                  const SizedBox(height: 16),
-                  Text(
-                    t(
-                      context,
-                      _isRestoreMode
-                          ? 'onboardingRestoreHelper'
-                          : 'onboardingCreateHelper',
-                    ),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _displayNameCtrl,
-                    enabled: !_busy,
-                    decoration: InputDecoration(
-                      labelText: t(context, 'visibleNameLabel'),
-                      hintText: t(context, 'displayNameHint'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  if (_isRestoreMode) ...[
-                    const SizedBox(height: 16),
+        child: SafeArea(child: LayoutBuilder(builder: (context, bounds) {
+          final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+          final wide = bounds.maxWidth >= 660 * scale.clamp(1, 1.6);
+          final intro = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.enhanced_encryption_outlined,
+                color: theme.colorScheme.primary,
+                size: 34,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      t(context, 'restoreFromMnemonic'),
-                      style: Theme.of(context).textTheme.titleMedium,
+                      t(context, 'onboardingHeading'),
+                      style: theme.textTheme.titleLarge,
                     ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _mnemonicCtrl,
-                      autocorrect: _mnemonicAutocorrect,
-                      enableSuggestions: _mnemonicSuggestions,
-                      smartDashesType: _mnemonicSmartDashes,
-                      smartQuotesType: _mnemonicSmartQuotes,
-                      textCapitalization: TextCapitalization.none,
-                      minLines: 2,
-                      maxLines: 4,
-                      enabled: !_busy,
-                      decoration: InputDecoration(
-                        hintText: t(context, 'recoveryPhraseHint'),
-                        border: const OutlineInputBorder(),
-                      ),
+                    const SizedBox(height: 6),
+                    Text(
+                      t(context, 'onboardingIntro'),
+                      style: theme.textTheme.bodyMedium,
                     ),
                   ],
-                  const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Checkbox(
-                        value: _acceptedLegalConsent,
-                        onChanged: _busy
-                            ? null
-                            : (value) {
-                                setState(() =>
-                                    _acceptedLegalConsent = value ?? false);
-                              },
-                      ),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: RichText(
-                            text: TextSpan(
-                              style: Theme.of(context).textTheme.bodyMedium,
-                              children: _buildLegalConsentSpans(context),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: _busy || !_acceptedLegalConsent
-                        ? null
-                        : (_isRestoreMode ? _restore : _create),
-                    child: Text(t(
-                        context, _isRestoreMode ? 'restoreNow' : 'createNow')),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_error!, style: const TextStyle(color: Colors.red)),
-                  ],
-                  const SizedBox(height: 18),
-                  _OnboardingStepList(
-                    steps: [
-                      _OnboardingStepData(
-                        icon: Icons.person_add_alt_1_outlined,
-                        title: t(context, 'onboardingStepCreateTitle'),
-                        body: t(context, 'onboardingStepCreateBody'),
-                      ),
-                      _OnboardingStepData(
-                        icon: Icons.vpn_key_outlined,
-                        title: t(context, 'onboardingStepSaveTitle'),
-                        body: t(context, 'onboardingStepSaveBody'),
-                      ),
-                      _OnboardingStepData(
-                        icon: Icons.qr_code_2_outlined,
-                        title: t(context, 'onboardingStepShareTitle'),
-                        body: t(context, 'onboardingStepShareBody'),
-                      ),
-                      _OnboardingStepData(
-                        icon: Icons.person_search_outlined,
-                        title: t(context, 'onboardingStepContactTitle'),
-                        body: t(context, 'onboardingStepContactBody'),
-                      ),
-                    ],
+                ),
+              ),
+            ],
+          );
+          final help = <Widget>[
+            const SizedBox(height: 14),
+            _InlineInfoBanner(
+              icon: Icons.help_outline,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t(context, 'onboardingGuideHint')),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _openGettingStartedGuide,
+                      icon: const Icon(Icons.open_in_new),
+                      label: Text(t(context, 'onboardingGuideCta')),
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
-        ),
+            const SizedBox(height: 18),
+            _OnboardingStepList(
+              steps: [
+                _OnboardingStepData(
+                  icon: Icons.person_add_alt_1_outlined,
+                  title: t(context, 'onboardingStepCreateTitle'),
+                  body: t(context, 'onboardingStepCreateBody'),
+                ),
+                _OnboardingStepData(
+                  icon: Icons.vpn_key_outlined,
+                  title: t(context, 'onboardingStepSaveTitle'),
+                  body: t(context, 'onboardingStepSaveBody'),
+                ),
+                _OnboardingStepData(
+                  icon: Icons.qr_code_2_outlined,
+                  title: t(context, 'onboardingStepShareTitle'),
+                  body: t(context, 'onboardingStepShareBody'),
+                ),
+                _OnboardingStepData(
+                  icon: Icons.person_search_outlined,
+                  title: t(context, 'onboardingStepContactTitle'),
+                  body: t(context, 'onboardingStepContactBody'),
+                ),
+              ],
+            ),
+          ];
+          final form = Column(
+              key: _formKey,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  t(context, 'onboardingSubtitle'),
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 16),
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  direction: (wide ? bounds.maxWidth * .5 : bounds.maxWidth) <
+                          374 * scale
+                      ? Axis.vertical
+                      : Axis.horizontal,
+                  segments: [
+                    ButtonSegment<bool>(
+                      value: false,
+                      label: Text(t(context, 'onboardingModeCreate')),
+                      icon: const Icon(Icons.person_add),
+                    ),
+                    ButtonSegment<bool>(
+                      value: true,
+                      label: Text(t(context, 'onboardingModeRestore')),
+                      icon: const Icon(Icons.restore),
+                    ),
+                  ],
+                  selected: {_isRestoreMode},
+                  onSelectionChanged: _busy
+                      ? null
+                      : (Set<bool> newSelection) {
+                          setState(() {
+                            final newMode = newSelection.first;
+                            if (_isRestoreMode && !newMode) {
+                              _savedMnemonic = _mnemonicCtrl.text.trim();
+                              _mnemonicCtrl.clear();
+                            } else if (!_isRestoreMode &&
+                                newMode &&
+                                _savedMnemonic != null) {
+                              _mnemonicCtrl.text = _savedMnemonic!;
+                              _savedMnemonic = null;
+                            }
+                            _isRestoreMode = newMode;
+                          });
+                        },
+                ),
+                const SizedBox(height: 12),
+                _ModeExplanationCard(isRestoreMode: _isRestoreMode),
+                const SizedBox(height: 16),
+                Text(
+                  t(
+                    context,
+                    _isRestoreMode
+                        ? 'onboardingRestoreHelper'
+                        : 'onboardingCreateHelper',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _displayNameCtrl,
+                  enabled: !_busy,
+                  decoration: InputDecoration(
+                    labelText: t(context, 'visibleNameLabel'),
+                    hintText: t(context, 'displayNameHint'),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                if (_isRestoreMode) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    t(context, 'restoreFromMnemonic'),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _mnemonicCtrl,
+                    autocorrect: _mnemonicAutocorrect,
+                    enableSuggestions: _mnemonicSuggestions,
+                    smartDashesType: _mnemonicSmartDashes,
+                    smartQuotesType: _mnemonicSmartQuotes,
+                    textCapitalization: TextCapitalization.none,
+                    minLines: 2,
+                    maxLines: 4,
+                    enabled: !_busy,
+                    decoration: InputDecoration(
+                      hintText: t(context, 'recoveryPhraseHint'),
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Checkbox(
+                      value: _acceptedLegalConsent,
+                      onChanged: _busy
+                          ? null
+                          : (value) {
+                              setState(
+                                  () => _acceptedLegalConsent = value ?? false);
+                            },
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: RichText(
+                          text: TextSpan(
+                            style: Theme.of(context).textTheme.bodyMedium,
+                            children: _buildLegalConsentSpans(context),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _busy || !_acceptedLegalConsent
+                      ? null
+                      : (_isRestoreMode ? _restore : _create),
+                  child: Text(
+                      t(context, _isRestoreMode ? 'restoreNow' : 'createNow')),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!, style: const TextStyle(color: Colors.red)),
+                ],
+              ]);
+          Widget card(Widget content) => Card(
+              margin: EdgeInsets.zero,
+              child:
+                  Padding(padding: const EdgeInsets.all(16), child: content));
+          return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: wide ? 1100 : 640),
+                  child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: wide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                  Expanded(
+                                      child: Padding(
+                                          padding: const EdgeInsets.all(8),
+                                          child: Column(
+                                              children: [intro, ...help]))),
+                                  const SizedBox(width: 16),
+                                  Expanded(child: card(form)),
+                                ])
+                          : card(Column(children: [
+                              intro,
+                              const SizedBox(height: 18),
+                              form,
+                              ...help
+                            ])))));
+        })),
       ),
     );
   }
