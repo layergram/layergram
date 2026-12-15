@@ -19,6 +19,7 @@ import 'package:layergram/core/storage/messages_repository.dart';
 import 'package:layergram/core/storage/secure_storage.dart';
 import 'package:layergram/core/utils/clipboard_service.dart';
 import 'package:layergram/features/home/chat_view.dart';
+import 'package:layergram/features/home/image_transfer.dart';
 import 'package:layergram/features/identities/add_identity_view.dart';
 import 'package:layergram/features/identities/identities_controller.dart';
 import 'package:layergram/features/shell/app_shell.dart';
@@ -151,6 +152,11 @@ void main() {
   });
 
   setUp(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(ImageTransfer.channel, (call) async {
+      expect(call.method, 'paste');
+      return null; // Only text is on the clipboard.
+    });
     await Hive.box<Map>(LocalDatabase.identitiesBoxName).clear();
     await Hive.box<Map>(LocalDatabase.messagesBoxName).clear();
     await Hive.box<Map>(LocalDatabase.chatMetaBoxName).clear();

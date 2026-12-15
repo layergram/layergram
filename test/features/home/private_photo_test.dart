@@ -32,6 +32,20 @@ void main() {
     expect(img.decodeJpg(preview)!.exif.imageIfd.make, isNull);
   });
 
+  test('scanner forwards the mode and accessible button names', () async {
+    messenger.setMockMethodCallHandler(camera, (call) async {
+      expect(call.arguments, {
+        'label': 'Scansiona documento',
+        'switchLabel': 'Cambia fotocamera',
+        'closeLabel': 'Chiudi',
+        'scan': true,
+      });
+      return null;
+    });
+    await PrivatePhoto.capture('Scansiona documento',
+        switchLabel: 'Cambia fotocamera', closeLabel: 'Chiudi', scan: true);
+  });
+
   test('cancel returns no photo, denial never falls back to gallery', () async {
     messenger.setMockMethodCallHandler(camera, (_) async => null);
     expect(await PrivatePhoto.capture('Take photo'), isNull);

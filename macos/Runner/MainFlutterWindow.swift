@@ -19,6 +19,25 @@ class MainFlutterWindow: NSWindow {
     applyScreenProtectionFromDefaults()
     setupMethodChannel(flutterViewController)
 
+    FlutterMethodChannel(name: "layergram/images",
+                         binaryMessenger: flutterViewController.engine.binaryMessenger)
+      .setMethodCallHandler { call, result in
+        let board = NSPasteboard.general
+        switch call.method {
+        case "copy":
+          guard let bytes = call.arguments as? FlutterStandardTypedData else { result(false); return }
+          board.clearContents()
+          result(board.setData(bytes.data, forType: .png))
+        case "paste":
+          guard let data = board.data(forType: .png) ?? board.data(forType: .tiff)
+          else { result(nil); return }
+          let png = board.data(forType: .png)
+            ?? NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) ?? Data()
+          result(FlutterStandardTypedData(bytes: png.count <= 16 * 1024 * 1024 ? png : Data()))
+        default: result(FlutterMethodNotImplemented)
+        }
+      }
+
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()

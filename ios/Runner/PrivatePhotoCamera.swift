@@ -2,20 +2,38 @@ import AVFoundation
 import Flutter
 import UIKit
 
+private final class ShutterButton: UIButton {
+  override var isEnabled: Bool {
+    didSet { alpha = isEnabled ? 1 : 0.38 }
+  }
+
+  override var isHighlighted: Bool {
+    didSet {
+      transform = isHighlighted ? CGAffineTransform(scaleX: 0.92, y: 0.92) : .identity
+    }
+  }
+}
+
 /// A child of the protected chat view, never a separate camera window.
 final class PrivatePhotoCamera: UIViewController, AVCapturePhotoCaptureDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
   private let session = AVCaptureSession()
   private let output = AVCapturePhotoOutput()
   private let queue = DispatchQueue(label: "app.layergram.photo")
   private lazy var preview = AVCaptureVideoPreviewLayer(session: session)
-  private let shutter = UIButton(type: .system)
+  private let shutter = ShutterButton(type: .custom)
   private let flip = UIButton(type: .system)
   private var frameProbe: AVCaptureVideoDataOutput?
   private var canSwitch = false
   private var completion: FlutterResult?
-  private let controls = UIStackView()
+  private let controls = UIView()
+  private let close = UIButton(type: .system)
+  private let guide = CAShapeLayer()
+  private let accent = UIColor(red: 72/255, green: 224/255, blue: 238/255, alpha: 1)
+  private let rail = UIColor(red: 13/255, green: 23/255, blue: 32/255, alpha: 1)
+  private var scan = false
 
-  func open(in host: UIViewController, label: String, switchLabel: String, result: @escaping FlutterResult) {
+  func open(in host: UIViewController, label: String, switchLabel: String, closeLabel: String, scan: Bool, result: @escaping FlutterResult) {
+    self.scan = scan
     completion = result
     host.view.endEditing(true)
     host.addChild(self)
@@ -23,8 +41,9 @@ final class PrivatePhotoCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     host.view.addSubview(view)
     didMove(toParent: host)
+    close.accessibilityLabel = closeLabel
     flip.accessibilityLabel = switchLabel
-    shutter.setTitle(label, for: .normal)
+    shutter.accessibilityLabel = label
     AVCaptureDevice.requestAccess(for: .video) { [weak self] allowed in
       DispatchQueue.main.async {
         guard let self, self.completion != nil else { return }
@@ -42,22 +61,48 @@ final class PrivatePhotoCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     view.backgroundColor = .black
     preview.videoGravity = .resizeAspect
     view.layer.addSublayer(preview)
+    if scan {
+      guide.fillColor = nil
+      guide.strokeColor = accent.cgColor
+      guide.lineWidth = 3
+      guide.lineCap = .round
+      guide.shadowColor = UIColor.black.cgColor
+      guide.shadowOffset = .zero
+      guide.shadowOpacity = 0.65
+      guide.shadowRadius = 2
+      view.layer.addSublayer(guide)
+    }
+    controls.backgroundColor = rail
+    let fill: UIColor = scan ? accent : .white
+    shutter.layer.cornerRadius = 38
+    shutter.layer.borderColor = fill.cgColor
+    shutter.layer.borderWidth = 3
+    let disc = CALayer()
+    disc.frame = CGRect(x: 7, y: 7, width: 62, height: 62)
+    disc.cornerRadius = 31
+    disc.backgroundColor = fill.cgColor
+    shutter.layer.insertSublayer(disc, at: 0)
+    if scan {
+      shutter.setImage(UIImage(systemName: "viewfinder", withConfiguration:
+        UIImage.SymbolConfiguration(pointSize: 23, weight: .semibold)), for: .normal)
+      shutter.tintColor = rail
+    }
     shutter.isEnabled = false
     shutter.addTarget(self, action: #selector(capture), for: .touchUpInside)
-    let close = UIButton(type: .close)
+    close.setImage(UIImage(systemName: "xmark"), for: .normal)
     close.addTarget(self, action: #selector(cancel), for: .touchUpInside)
-    controls.addArrangedSubview(close)
-    controls.addArrangedSubview(shutter)
     flip.isHidden = true
-    flip.setImage(UIImage(systemName: "camera.rotate.fill"), for: .normal)
+    flip.setImage(UIImage(systemName: "camera.rotate"), for: .normal)
     flip.addTarget(self, action: #selector(switchCamera), for: .touchUpInside)
-    controls.addArrangedSubview(flip)
-    controls.alignment = .center
-    controls.distribution = .fillEqually
-    controls.spacing = 12
-    shutter.titleLabel?.numberOfLines = 2
-    shutter.titleLabel?.textAlignment = .center
-    shutter.configuration = .filled()
+    for button in [close, flip] {
+      button.layer.cornerRadius = 24
+      button.tintColor = .white
+      button.backgroundColor = UIColor(white: 1, alpha: 0.12)
+      button.setPreferredSymbolConfiguration(
+        UIImage.SymbolConfiguration(pointSize: 19, weight: .medium), forImageIn: .normal)
+      controls.addSubview(button)
+    }
+    controls.addSubview(shutter)
     view.addSubview(controls)
   }
 
@@ -157,9 +202,17 @@ final class PrivatePhotoCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     super.viewDidLayoutSubviews()
     let safe = view.safeAreaLayoutGuide.layoutFrame
     let side = safe.width >= 460 && safe.width > safe.height
-    controls.axis = side ? .vertical : .horizontal
-    let strip = safe.divided(atDistance: side ? 120 : 76, from: side ? .maxXEdge : .maxYEdge)
-    controls.frame = strip.slice.insetBy(dx: 8, dy: 8)
+    let strip = safe.divided(atDistance: 112, from: side ? .maxXEdge : .maxYEdge)
+    controls.frame = strip.slice
+    let center = CGPoint(x: controls.bounds.midX, y: controls.bounds.midY)
+    let offset = min(116, (side ? center.y : center.x) - 24)
+    shutter.bounds.size = CGSize(width: 76, height: 76)
+    shutter.center = center
+    for button in [close, flip] {
+      let delta = button === close ? -offset : offset
+      button.bounds.size = CGSize(width: 48, height: 48)
+      button.center = CGPoint(x: center.x + (side ? 0 : delta), y: center.y + (side ? delta : 0))
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     preview.frame = strip.remainder
@@ -169,6 +222,28 @@ final class PrivatePhotoCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     let rotation = AVCaptureVideoOrientation(rawValue: orientation.rawValue) ?? .portrait
     preview.connection?.videoOrientation = rotation
     output.connection(with: .video)?.videoOrientation = rotation
+    if scan {
+      // Draw only above the live video, excluding letterboxing.
+      let video = preview.layerRectConverted(fromMetadataOutputRect: CGRect(x: 0, y: 0, width: 1, height: 1))
+      let unit = min(video.width, video.height)
+      let frame = video.insetBy(dx: unit * 0.075, dy: unit * 0.075)
+      let arm = min(36, unit * 0.11)
+      let path = UIBezierPath()
+      for x: CGFloat in [-1, 1] {
+        for y: CGFloat in [-1, 1] {
+          let point = CGPoint(x: x > 0 ? frame.minX : frame.maxX, y: y > 0 ? frame.minY : frame.maxY)
+          path.move(to: CGPoint(x: point.x, y: point.y + y * arm))
+          path.addLine(to: CGPoint(x: point.x, y: point.y + y * arm / 3))
+          path.addQuadCurve(to: CGPoint(x: point.x + x * arm / 3, y: point.y), controlPoint: point)
+          path.addLine(to: CGPoint(x: point.x + x * arm, y: point.y))
+        }
+      }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      guide.frame = preview.frame
+      guide.path = path.cgPath
+      CATransaction.commit()
+    }
   }
 
   @objc private func capture() {

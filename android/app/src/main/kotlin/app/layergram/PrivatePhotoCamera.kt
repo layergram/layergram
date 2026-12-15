@@ -8,7 +8,15 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.WindowManager
-import android.widget.Button
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.camera.core.CameraSelector
@@ -36,6 +44,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
   private var pending: MethodChannel.Result? = null
   private var dialog: Dialog? = null
   private var switchLabel = ""
+  private var scan = false
   private var shutterLabel = ""
   private var protectPreview = true
 
@@ -60,6 +69,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
           else -> {
             pending = result
             switchLabel = call.argument<String>("switchLabel") ?: "Switch camera"
+            scan = call.argument<Boolean>("scan") == true
             shutterLabel = call.argument<String>("label") ?: "Take photo"
             if (permitted()) open() else {
               host.requestPermissions(arrayOf(Manifest.permission.CAMERA), permissionCode)
@@ -111,36 +121,102 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
     val screen = Dialog(host, android.R.style.Theme_Black_NoTitleBar)
     dialog = screen
     setProtection(protectPreview)
-    val preview = ImageView(host).apply { setBackgroundColor(Color.BLACK) }
-    val shutter = Button(host).apply { text = shutterLabel; isEnabled = false }
-    val cancel = Button(host).apply {
-      setText(android.R.string.cancel)
+    val density = host.resources.displayMetrics.density
+    fun dp(value: Int) = (value * density + 0.5f).toInt()
+    val accent = Color.rgb(72, 224, 238)
+    val rail = Color.rgb(13, 23, 32)
+    val preview = object : ImageView(host) {
+      private val bounds = RectF()
+      private val corner = Path()
+      private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+      }
+
+      override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!scan) return
+        val image = drawable ?: return
+        bounds.set(image.bounds)
+        imageMatrix.mapRect(bounds)
+        val unit = minOf(bounds.width(), bounds.height())
+        val inset = unit * .075f
+        val arm = minOf(unit * .11f, dp(36).toFloat())
+        bounds.inset(inset, inset)
+        corner.rewind()
+        corner.moveTo(0f, arm)
+        corner.lineTo(0f, arm / 3)
+        corner.quadTo(0f, 0f, arm / 3, 0f)
+        corner.lineTo(arm, 0f)
+        for (x in -1..1 step 2) for (y in -1..1 step 2) {
+          canvas.save()
+          canvas.translate(if (x == 1) bounds.left else bounds.right,
+            if (y == 1) bounds.top else bounds.bottom)
+          canvas.scale(x.toFloat(), y.toFloat())
+          line.color = 0x66000000
+          line.strokeWidth = 5 * density
+          canvas.drawPath(corner, line)
+          line.color = accent
+          line.strokeWidth = 3 * density
+          canvas.drawPath(corner, line)
+          canvas.restore()
+        }
+      }
+    }.apply { setBackgroundColor(Color.BLACK) }
+    fun circle(fill: Int) = GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      setColor(fill)
+    }
+    fun button(label: String, fill: Int) = ImageButton(host).apply {
+      contentDescription = label
+      scaleType = ImageView.ScaleType.CENTER
+      setPadding(0, 0, 0, 0)
+      background = RippleDrawable(ColorStateList.valueOf(0x44000000), circle(fill), null)
+    }
+    val secondary = Color.rgb(38, 51, 63)
+    val cancel = button(host.getString(android.R.string.cancel), secondary).apply {
+      setImageResource(app.layergram.R.drawable.ic_camera_close)
       setOnClickListener { screen.cancel() }
     }
-    val flip = android.widget.ImageButton(host).apply {
-      setImageResource(app.layergram.R.drawable.ic_flip_lens)
-      contentDescription = switchLabel
-      visibility = android.view.View.GONE
+    val fill = if (scan) accent else Color.WHITE
+    val shutter = button(shutterLabel, fill).apply {
+      if (scan) setImageResource(app.layergram.R.drawable.ic_scan_page)
       isEnabled = false
-      minimumWidth = (48 * resources.displayMetrics.density).toInt()
-      minimumHeight = minimumWidth
     }
-    val controls = LinearLayout(host).apply {
-      gravity = Gravity.CENTER
-      addView(cancel)
-      addView(shutter)
-      addView(flip)
+    val ring = FrameLayout(host).apply {
+      background = circle(Color.TRANSPARENT).apply { setStroke(dp(3), fill) }
+      addView(shutter, FrameLayout.LayoutParams(dp(62), dp(62), Gravity.CENTER))
+      alpha = .38f
+    }
+    val flip = button(switchLabel, secondary).apply {
+      setImageResource(app.layergram.R.drawable.ic_flip_lens)
+      visibility = android.view.View.INVISIBLE
+      isEnabled = false
+    }
+    val controls = FrameLayout(host).apply {
+      setBackgroundColor(rail)
+      addView(cancel, FrameLayout.LayoutParams(dp(48), dp(48)))
+      addView(ring, FrameLayout.LayoutParams(dp(76), dp(76), Gravity.CENTER))
+      addView(flip, FrameLayout.LayoutParams(dp(48), dp(48)))
+      addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        val horizontal = v.width >= v.height
+        val offset = minOf(dp(116), (maxOf(v.width, v.height) - dp(48)) / 2)
+        for (child in listOf(cancel, flip)) {
+          val delta = if (child === cancel) -offset else offset
+          child.x = (v.width - child.width) / 2f + if (horizontal) delta else 0
+          child.y = (v.height - child.height) / 2f + if (horizontal) 0 else delta
+        }
+      }
     }
     val root = LinearLayout(host).apply {
       orientation = LinearLayout.VERTICAL
-      setBackgroundColor(Color.BLACK)
+      setBackgroundColor(rail)
       addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
-      addView(controls, LinearLayout.LayoutParams(-1, -2))
+      addView(controls, LinearLayout.LayoutParams(-1, dp(112)))
     }
     screen.setContentView(root)
     val tracker = WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(host))
     var division: FoldingFeature? = null
-    val density = host.resources.displayMetrics.density
     fun layoutPreview() {
       if (root.width == 0 || root.height == 0) return
       val position = IntArray(2)
@@ -166,11 +242,10 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
       val axis = if (side) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
       if (root.orientation != axis) {
         root.orientation = axis
-        controls.orientation = if (side) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         preview.layoutParams = if (side) LinearLayout.LayoutParams(0, -1, 1f)
           else LinearLayout.LayoutParams(-1, 0, 1f)
-        controls.layoutParams = if (side) LinearLayout.LayoutParams((136 * density).toInt(), -1)
-          else LinearLayout.LayoutParams(-1, -2)
+        controls.layoutParams = if (side) LinearLayout.LayoutParams(dp(112), -1)
+          else LinearLayout.LayoutParams(-1, dp(112))
       }
     }
     val onLayout = Consumer<WindowLayoutInfo> { info ->
@@ -201,6 +276,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
     shutter.setOnClickListener {
       val photo = frame ?: return@setOnClickListener
       capturing = true
+      ring.alpha = .38f
       shutter.isEnabled = false
       flip.isEnabled = false
       active?.clearAnalyzer()
@@ -232,6 +308,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
     }
     fun bind(camera: ProcessCameraProvider, front: Boolean) {
       flip.isEnabled = false
+      ring.alpha = .38f
       shutter.isEnabled = false
       frame = null
       preview.setImageDrawable(null)
@@ -260,6 +337,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
               if (dialog === screen && active === analysis && !capturing) {
                 frame = bitmap
                 preview.setImageBitmap(bitmap)
+                ring.alpha = 1f
                 shutter.isEnabled = true
                 flip.isEnabled = true
               }

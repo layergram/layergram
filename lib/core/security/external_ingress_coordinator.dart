@@ -14,7 +14,7 @@
 
 import 'dart:async';
 
-enum ExternalIngressKind { deepLink, sharedText }
+enum ExternalIngressKind { deepLink, sharedText, sharedImage }
 
 final class ExternalIngressItem {
   const ExternalIngressItem({required this.kind, required this.text});

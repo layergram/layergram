@@ -26,7 +26,7 @@ void main() {
       }
       expect(find.byType(Texture), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 800));
-      await tester.tap(find.byIcon(Icons.camera_alt_outlined));
+      await tester.tap(find.byTooltip('Take photo'));
       for (var i = 0; i < 150 && bytes == null; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }

@@ -1087,17 +1087,19 @@ class HomeController {
     return v2 ?? const DecodeOutcome.noData();
   }
 
-  Future<DecodeOutcome?> receiveImage(String carrier, RemoteIdentity contact,
+  Future<DecodeOutcome?> receiveImage(String carrier, RemoteIdentity? contact,
           {Uint8List? body}) =>
-      _tryDecodeProtocolV3(carrier, imageContact: contact, imageBody: body);
+      _tryDecodeProtocolV3(carrier,
+          imageOnly: true, imageContact: contact, imageBody: body);
 
   Future<DecodeOutcome?> _tryDecodeProtocolV3(
     String source, {
+    bool imageOnly = false,
     RemoteIdentity? imageContact,
     Uint8List? imageBody,
     String? hintContactId,
   }) async {
-    final bridge = await _protocolV3Bridge(image: imageContact != null);
+    final bridge = await _protocolV3Bridge(image: imageOnly);
     if (bridge == null) return null;
     final contacts = imageContact == null
         ? await _contactsByPriority(hintContactId)
@@ -1107,7 +1109,7 @@ class HomeController {
     late final V3ChatInboundResult inbound;
     try {
       inbound = await bridge.receiveCarrier(
-        imageOnly: imageContact != null,
+        imageOnly: imageOnly,
         carrier: source,
         contacts: contacts,
         modeForContact: bridge.modeForContact,
@@ -1119,9 +1121,15 @@ class HomeController {
       return null;
     }
 
-    if (imageContact != null &&
+    if (imageOnly &&
         (inbound.status == V3ChatInboundStatus.delivered ||
             inbound.status == V3ChatInboundStatus.committedReplay)) {
+      final sender = inbound.contact;
+      if (sender == null ||
+          (imageContact != null &&
+              sender.identityId != imageContact.identityId)) {
+        return null;
+      }
       final payload = inbound.payload;
       if (payload?.imageManifest != null && imageBody == null) return null;
       if (imageBody != null) {
@@ -1130,7 +1138,7 @@ class HomeController {
           return null;
         }
         final stored = await bridge.storeImageBody(imageBody,
-            contactId: imageContact.identityId,
+            contactId: sender.identityId,
             outgoing: false,
             recordId: payload == null
                 ? null

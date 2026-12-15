@@ -31,6 +31,7 @@ import '../identities/identities_controller.dart';
 import '../shell/app_shell_navigation.dart';
 import 'chat_view.dart';
 import 'home_controller.dart';
+import 'image_transfer.dart';
 import 'message_output_mode.dart';
 
 class _GlobalChatHit {
@@ -456,6 +457,13 @@ class _HomeViewState extends ConsumerState<HomeView> {
 
   Future<void> _decodeFromClipboard() async {
     final messenger = ScaffoldMessenger.of(context);
+    if (await ImageTransfer.receive(context, ref, (sender) {
+          Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => ChatView(contact: sender)));
+        }) ||
+        !context.mounted) {
+      return;
+    }
     final source = await ref.read(clipboardServiceProvider).readText();
     if (!mounted || source.isEmpty) return;
 

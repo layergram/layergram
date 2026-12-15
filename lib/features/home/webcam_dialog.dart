@@ -52,15 +52,17 @@ Uint8List webcamJpeg(CameraImageData frame) {
 Future<Uint8List?> showWebcamDialog(
   BuildContext context, {
   CameraPlatform? camera,
+  bool scan = false,
   PrivateImageScope? scope,
 }) =>
     (scope ?? PrivateImageScope()).show<Uint8List>(
       context: context,
-      builder: (_) => _WebcamDialog(camera ?? CameraPlatform.instance),
+      builder: (_) => _WebcamDialog(camera ?? CameraPlatform.instance, scan),
     );
 
 class _WebcamDialog extends StatefulWidget {
-  const _WebcamDialog(this.camera);
+  const _WebcamDialog(this.camera, this.scan);
+  final bool scan;
   final CameraPlatform camera;
   @override
   State<_WebcamDialog> createState() => _WebcamDialogState();
@@ -222,87 +224,162 @@ class _WebcamDialogState extends State<_WebcamDialog>
   @override
   Widget build(BuildContext context) {
     final id = _id;
-    final title = Row(
-      children: [
-        const Expanded(child: Text('Webcam')),
-        if (_devices.length > 1)
-          IconButton(
-            tooltip: PhotoLabel.switchWebcam.of(context),
-            onPressed:
-                _busy ? null : () => _open((_selected + 1) % _devices.length),
-            icon: const Icon(Icons.cameraswitch_outlined),
-          ),
-      ],
+    final preview = ColoredBox(
+      color: Colors.black,
+      child: Center(
+        child: _failed
+            ? SingleChildScrollView(
+                child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(PhotoLabel.webcamUnavailable.of(context),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white))))
+            : _busy || id == null
+                ? const CircularProgressIndicator(color: _accent)
+                : AspectRatio(
+                    aspectRatio: _aspect,
+                    child: CustomPaint(
+                      foregroundPainter:
+                          widget.scan ? const _ScanGuide() : null,
+                      child: _api.buildPreview(id),
+                    )),
+      ),
     );
-    final preview = Center(
-      child: _failed
-          ? Text(PhotoLabel.webcamUnavailable.of(context))
-          : _busy || id == null
-              ? const CircularProgressIndicator()
-              : AspectRatio(aspectRatio: _aspect, child: _api.buildPreview(id)),
+    final fill = widget.scan ? _accent : Colors.white;
+    final secondary = IconButton.styleFrom(
+      backgroundColor: const Color(0xff26333f),
+      foregroundColor: Colors.white,
+      fixedSize: const Size.square(48),
+      shape: const CircleBorder(),
     );
-    final actions = <Widget>[
-      TextButton(
+    final controls = [
+      IconButton(
+        tooltip: MaterialLocalizations.of(context).closeButtonLabel,
+        style: secondary,
         onPressed: () => _finish(null),
-        child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+        icon: const Icon(Icons.close),
       ),
       if (_failed)
-        FilledButton(
+        IconButton(
+          tooltip: PhotoLabel.retry.of(context),
+          style: secondary,
           onPressed: () {
             _devices = const [];
             _open(0);
           },
-          child: Text(PhotoLabel.retry.of(context)),
+          icon: const Icon(Icons.refresh),
         )
       else
-        FilledButton.icon(
-          onPressed: _busy ? null : _capture,
-          icon: const Icon(Icons.camera_alt_outlined),
-          label: Text(PhotoLabel.take.of(context)),
+        AnimatedOpacity(
+          opacity: _busy ? .38 : 1,
+          duration: const Duration(milliseconds: 150),
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: fill, width: 3)),
+            child: IconButton(
+              tooltip:
+                  (widget.scan ? PhotoLabel.scan : PhotoLabel.take).of(context),
+              style: IconButton.styleFrom(
+                  backgroundColor: fill,
+                  disabledBackgroundColor: fill,
+                  foregroundColor: _rail,
+                  shape: const CircleBorder(),
+                  fixedSize: const Size.square(62)),
+              onPressed: _busy ? null : _capture,
+              icon: widget.scan
+                  ? const Icon(Icons.document_scanner_outlined)
+                  : const SizedBox.shrink(),
+            ),
+          ),
         ),
+      if (_devices.length > 1 && !_failed)
+        IconButton(
+          tooltip: PhotoLabel.switchWebcam.of(context),
+          style: secondary,
+          onPressed:
+              _busy ? null : () => _open((_selected + 1) % _devices.length),
+          icon: const Icon(Icons.cameraswitch_outlined),
+        )
+      else
+        const SizedBox.square(dimension: 48),
     ];
     return Dialog(
       insetPadding: const EdgeInsets.all(12),
+      backgroundColor: _rail,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+      clipBehavior: Clip.antiAlias,
       constraints: const BoxConstraints(maxWidth: 760, maxHeight: 540),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            if (bounds.maxWidth >= 460 && bounds.maxHeight < 410) {
-              return Row(
-                children: [
-                  Expanded(child: preview),
-                  const SizedBox(width: 12),
-                  SizedBox(
-                    width: 180,
-                    child: SingleChildScrollView(
-                      child: Column(
-                        children: [
-                          title,
-                          const SizedBox(height: 12),
-                          ...actions,
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            }
-            return Column(
-              children: [
-                title,
-                Expanded(child: preview),
-                Flexible(
-                  fit: FlexFit.loose,
-                  child: SingleChildScrollView(
-                    child: OverflowBar(children: actions),
-                  ),
+      child: LayoutBuilder(builder: (context, bounds) {
+        final side =
+            bounds.maxWidth > bounds.maxHeight && bounds.maxWidth >= 460;
+        final axis = side ? Axis.vertical : Axis.horizontal;
+        return Flex(
+          direction: side ? Axis.horizontal : Axis.vertical,
+          children: [
+            Expanded(child: preview),
+            SizedBox(
+              width: side ? 112 : null,
+              height: side ? null : 112,
+              child: Center(
+                  child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Flex(
+                  direction: axis,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 48,
+                  children: controls,
                 ),
-              ],
-            );
-          },
-        ),
-      ),
+              )),
+            ),
+          ],
+        );
+      }),
     );
   }
+}
+
+const _rail = Color(0xff0d1720);
+const _accent = Color(0xff48e0ee);
+
+class _ScanGuide extends CustomPainter {
+  const _ScanGuide();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final inset = size.shortestSide * .075;
+    final arm = (size.shortestSide * .11).clamp(0.0, 36.0);
+    final corner = Path()
+      ..moveTo(0, arm)
+      ..lineTo(0, arm / 3)
+      ..quadraticBezierTo(0, 0, arm / 3, 0)
+      ..lineTo(arm, 0);
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    for (final dx in [1.0, -1.0]) {
+      for (final dy in [1.0, -1.0]) {
+        canvas.save();
+        canvas.translate(dx > 0 ? inset : size.width - inset,
+            dy > 0 ? inset : size.height - inset);
+        canvas.scale(dx, dy);
+        canvas.drawPath(
+            corner,
+            stroke
+              ..strokeWidth = 5
+              ..color = Colors.black38);
+        canvas.drawPath(
+            corner,
+            stroke
+              ..strokeWidth = 3
+              ..color = _accent);
+        canvas.restore();
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScanGuide oldDelegate) => false;
 }

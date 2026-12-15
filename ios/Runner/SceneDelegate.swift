@@ -369,6 +369,7 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     super.scene(scene, openURLContexts: URLContexts)
+    imageChannel?.invokeMethod("available", arguments: nil)
   }
 
   private func installProtectedRootViewControllerIfNeeded() {
@@ -458,9 +459,11 @@ class SceneDelegate: FlutterSceneDelegate {
       }
       let camera = PrivatePhotoCamera()
       self.photoCamera = camera
-      let label = (call.arguments as? [String: String])?["label"] ?? "Take photo"
-      let switchLabel = (call.arguments as? [String: String])?["switchLabel"] ?? "Switch camera"
-      camera.open(in: controller, label: label, switchLabel: switchLabel, result: result)
+      let options = call.arguments as? [String: Any]
+      camera.open(in: controller, label: options?["label"] as? String ?? "Take photo",
+                  switchLabel: options?["switchLabel"] as? String ?? "Switch camera",
+                  closeLabel: options?["closeLabel"] as? String ?? "Close",
+                  scan: options?["scan"] as? Bool ?? false, result: result)
     }
 
     let channel = FlutterMethodChannel(
@@ -506,11 +509,52 @@ class SceneDelegate: FlutterSceneDelegate {
     }
   }
 
+  private var imageChannel: FlutterMethodChannel?
+
+  private func setupImageChannel(_ controller: FlutterViewController) {
+    let channel = FlutterMethodChannel(name: "layergram/images",
+                                       binaryMessenger: controller.binaryMessenger)
+    imageChannel = channel
+    channel.setMethodCallHandler { call, result in
+      let limit = 16 * 1024 * 1024
+      switch call.method {
+      case "copy":
+        guard let bytes = call.arguments as? FlutterStandardTypedData,
+              bytes.data.count <= limit else { result(false); return }
+        UIPasteboard.general.setItems([["public.png": bytes.data]], options: [.localOnly: true])
+        result(true)
+      case "paste":
+        let board = UIPasteboard.general
+        guard board.hasImages else { result(nil); return }
+        let bytes = board.data(forPasteboardType: "public.png")
+          ?? board.data(forPasteboardType: "public.jpeg") ?? board.image?.pngData() ?? Data()
+        result(FlutterStandardTypedData(bytes: bytes.count <= limit ? bytes : Data()))
+      case "take":
+        guard let group = Bundle.main.object(forInfoDictionaryKey: Self.appGroupIdInfoKey) as? String,
+              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+        else { result(nil); return }
+        let file = container.appendingPathComponent("Library/Caches/layergram-incoming")
+        guard FileManager.default.fileExists(atPath: file.path) else { result(nil); return }
+        do {
+          let handle = try FileHandle(forReadingFrom: file)
+          defer { try? handle.close() }
+          let data = try handle.read(upToCount: limit + 1) ?? Data()
+          try FileManager.default.removeItem(at: file)
+          result(FlutterStandardTypedData(bytes: data.count <= limit ? data : Data()))
+        } catch {
+          result(FlutterError(code: "read", message: nil, details: nil))
+        }
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
   private func setupSharingChannel() {
     guard let controller = flutterViewController else {
       return
     }
 
+    setupImageChannel(controller)
     let channel = FlutterMethodChannel(
       name: Self.sharingChannelName,
       binaryMessenger: controller.binaryMessenger
