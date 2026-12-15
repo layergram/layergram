@@ -12,10 +12,97 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:layergram/core/security/external_ingress_coordinator.dart';
 
 void main() {
+  test('an image shared during import gets one more native take', () async {
+    final queue = ExternalIngressCoordinator(maxItems: 1, maxTotalCodeUnits: 4);
+    final taken = Completer<void>();
+    final resume = Completer<void>();
+    final received = <int?>[];
+    int? nativeSlot = 1;
+    bool notify() =>
+        queue.enqueue(kind: ExternalIngressKind.sharedImage, text: 'take');
+    Future<void> drain() => queue.drain(
+          mayProcess: () => true,
+          handler: (_) async {
+            received.add(nativeSlot);
+            nativeSlot = null;
+            if (!taken.isCompleted) {
+              taken.complete();
+              await resume.future;
+            }
+          },
+        );
+
+    expect(notify(), isTrue);
+    final first = drain();
+    await taken.future;
+    nativeSlot = 2;
+    expect(notify(), isTrue);
+    expect(notify(), isTrue); // Both notifications refer to the same slot.
+    final second = drain();
+    resume.complete();
+    await Future.wait([first, second]);
+    expect(received, [1, 2]);
+    expect(nativeSlot, isNull);
+    expect(queue.pendingCount, 0);
+  });
+
+  test('image recheck waits for unlock and yields to queued text', () async {
+    final queue = ExternalIngressCoordinator(maxItems: 2, maxTotalCodeUnits: 8);
+    final seen = <String>[];
+    var unlocked = true;
+    bool image() =>
+        queue.enqueue(kind: ExternalIngressKind.sharedImage, text: 'take');
+    bool message() =>
+        queue.enqueue(kind: ExternalIngressKind.sharedText, text: 'text');
+    Future<void> drain() => queue.drain(
+          mayProcess: () => unlocked,
+          handler: (item) async {
+            seen.add(item.text);
+            if (seen.length == 1) {
+              expect(image(), isTrue);
+              unlocked = false;
+            } else if (seen.length == 2) {
+              expect(message(), isTrue);
+            }
+          },
+        );
+
+    expect(image(), isTrue);
+    expect(image(), isTrue); // Before the first take, one token suffices.
+    expect(message(), isTrue);
+    await drain();
+    expect(seen, ['take']);
+    expect(queue.pendingCount, 2);
+    unlocked = true;
+    await drain();
+    expect(seen, ['take', 'text', 'take']);
+    expect(queue.pendingCount, 0);
+    expect(queue.enqueue(kind: ExternalIngressKind.deepLink, text: '12345678'),
+        isTrue);
+  });
+
+  test('closing during an image import discards the pending recheck', () async {
+    final queue = ExternalIngressCoordinator(maxTotalCodeUnits: 8);
+    bool notify() =>
+        queue.enqueue(kind: ExternalIngressKind.sharedImage, text: 'take');
+    expect(notify(), isTrue);
+    await queue.drain(
+      mayProcess: () => true,
+      handler: (_) async {
+        expect(notify(), isTrue);
+        queue.close();
+      },
+    );
+    expect(queue.pendingCount, 0);
+    expect(notify(), isFalse);
+  });
+
   test('locked carriers stay opaque and drain in arrival order after unlock',
       () async {
     final coordinator = ExternalIngressCoordinator(
