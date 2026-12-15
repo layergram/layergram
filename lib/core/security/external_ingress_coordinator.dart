@@ -49,6 +49,8 @@ final class ExternalIngressCoordinator {
   Future<void> _drainTail = Future<void>.value();
   int _totalCodeUnits = 0;
   bool _closed = false;
+  ExternalIngressItem? _activeImage;
+  bool _recheckImage = false;
 
   int get pendingCount => _pending.length;
 
@@ -56,6 +58,12 @@ final class ExternalIngressCoordinator {
     if (_closed) return false;
     if (text.isEmpty || text.length > maxTotalCodeUnits) {
       return false;
+    }
+    // An image token asks native code to take the current slot. The running
+    // handler may already have emptied it before another share arrived.
+    if (kind == ExternalIngressKind.sharedImage && _activeImage?.text == text) {
+      _recheckImage = true;
+      return true;
     }
     if (_pending.any(
       (item) => item.kind == kind && item.text == text,
@@ -81,9 +89,24 @@ final class ExternalIngressCoordinator {
       try {
         while (!_closed && mayProcess() && _pending.isNotEmpty) {
           final item = _pending.first;
-          await handler(item);
+          if (item.kind == ExternalIngressKind.sharedImage) {
+            _activeImage = item;
+          }
+          _recheckImage = false;
+          try {
+            await handler(item);
+          } finally {
+            _activeImage = null;
+          }
+          if (_closed) break;
           _pending.removeAt(0);
-          _totalCodeUnits -= item.text.length;
+          if (_recheckImage) {
+            // Reuse the reserved capacity and check the lock again before
+            // taking the next image. Other queued inputs get their turn first.
+            _pending.add(item);
+          } else {
+            _totalCodeUnits -= item.text.length;
+          }
         }
         completer.complete();
       } catch (error, stackTrace) {
