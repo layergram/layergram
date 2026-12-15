@@ -10,9 +10,22 @@ can reset it. The separate v3 migration notice follows the
 
 Both peers need a v3 identity and a client supporting this format. Open the
 contact's chat and use the image menu to select a JPEG or PNG file. Check
-the secret preview before sharing. Only the encrypted PNG goes to the share
-sheet. The recipient saves the received file and opens it from the image menu
-in the sender's chat. Long-press an outgoing photo to share its pending sealed
+the secret preview before sharing. **Share** and **Copy** export the encrypted
+PNG, including any public cover. The original secret stays in Layergram.
+Paste into a messaging app that accepts images. Clipboard managers and other
+apps with clipboard access may retain the exported PNG.
+
+On Android and iOS, share a single received image to Layergram. If needed,
+open Layergram and unlock it to complete the import. Alternatively, copy the
+received image and tap **Paste & Decode** in Layergram. From Home, Layergram
+looks up the authenticated sender among saved contacts. Inside a chat, paste
+checks that contact only. The same button still accepts text and identities.
+On macOS, Linux and Windows you can also copy and paste images. Linux and
+Windows require PNG clipboard support in the other app. Linux offers Save PNG
+instead of a system share sheet.
+
+You can still save the file and open it from the image menu in the sender's
+chat. Long-press an outgoing photo to share its pending sealed
 message again while the journal retains it. Sharing does not prove delivery.
 
 For reliable transfer use the original PNG as an attachment. A messaging

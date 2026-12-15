@@ -4,6 +4,7 @@
 #include <flutter/standard_method_codec.h>
 #include <optional>
 
+#include "image_clipboard.h"
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -54,6 +55,7 @@ bool FlutterWindow::OnCreate() {
           result->NotImplemented();
         }
       });
+  image_clipboard::attach(window, flutter_controller_->engine()->messenger());
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 

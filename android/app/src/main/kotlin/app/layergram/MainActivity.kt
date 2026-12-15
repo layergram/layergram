@@ -1,6 +1,7 @@
 package app.layergram
 
 import android.os.Bundle
+import android.content.Intent
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -10,6 +11,13 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+  private val images = ImageTransfer(this)
+
+  override fun onNewIntent(intent: Intent) {
+    if (!images.capture(intent)) super.onNewIntent(intent)
+    else super.onNewIntent(Intent(Intent.ACTION_MAIN))
+  }
+
   private val photoCamera = PrivatePhotoCamera(this)
   private val screenProtectionChannelName = "layergram/screen_protection"
   private val qrBrightnessChannelName = "layergram/screen_brightness"
@@ -25,12 +33,14 @@ class MainActivity : FlutterActivity() {
     val enabled = initializeScreenProtectionPreference()
     // This runs before FlutterActivity creates and attaches the Flutter content view.
     applyWindowScreenProtection(enabled)
+    if (images.capture(intent)) setIntent(Intent(Intent.ACTION_MAIN))
     super.onCreate(savedInstanceState)
     applyAccessibilityDataSensitivity(enabled)
   }
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+    images.attach(flutterEngine.dartExecutor.binaryMessenger)
     photoCamera.attach(flutterEngine.dartExecutor.binaryMessenger)
     KeyboardAutonomousHost.initialize(applicationContext)
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "layergram/keyboard_custody")

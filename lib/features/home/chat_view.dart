@@ -45,6 +45,7 @@ import '../shell/app_shell_navigation.dart';
 import '../system_keyboard/keyboard_photo_request.dart';
 import 'cover_picker.dart';
 import 'home_controller.dart';
+import 'image_transfer.dart';
 import 'message_output_mode.dart';
 import 'private_photo.dart';
 import 'photo_label.dart';
@@ -2312,6 +2313,14 @@ class ChatViewState extends ConsumerState<ChatView> {
             tooltip: t(context, 'pasteDecode'),
             icon: const Icon(Icons.paste),
             onPressed: () async {
+              final scope = _imageScope;
+              if (await ImageTransfer.receive(context, ref, (_) {
+                    if (mounted && scope.active) refreshAfterDecodedMessage();
+                  }, contact: widget.contact) ||
+                  !context.mounted ||
+                  !scope.active) {
+                return;
+              }
               final source =
                   await ref.read(clipboardServiceProvider).readText();
               if (!context.mounted) {

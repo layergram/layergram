@@ -20,6 +20,7 @@ import '../../l10n/app_strings.dart';
 import '../../ui/fs_maximum_setup_dialog.dart';
 import 'chat_view.dart';
 import 'home_controller.dart';
+import 'image_transfer.dart';
 
 class DecodeView extends ConsumerStatefulWidget {
   const DecodeView({super.key});
@@ -66,6 +67,13 @@ class _DecodeViewState extends ConsumerState<DecodeView> {
             children: [
               FilledButton(
                 onPressed: () async {
+                  if (await ImageTransfer.receive(context, ref, (sender) {
+                        Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => ChatView(contact: sender)));
+                      }) ||
+                      !context.mounted) {
+                    return;
+                  }
                   final source =
                       await ref.read(clipboardServiceProvider).readText();
                   final outcome = await ref

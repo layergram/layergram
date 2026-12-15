@@ -18,12 +18,14 @@ abstract final class PrivatePhoto {
     }
   }
 
-  static Future<Uint8List?> capture(String label, {String? switchLabel}) async {
-    final bytes =
-        await _camera.invokeMethod<Uint8List>('capture', {
-          'label': label,
-          if (switchLabel != null) 'switchLabel': switchLabel,
-        });
+  static Future<Uint8List?> capture(String label,
+      {String? switchLabel, String? closeLabel, bool scan = false}) async {
+    final bytes = await _camera.invokeMethod<Uint8List>('capture', {
+      'label': label,
+      if (scan) 'scan': true,
+      if (closeLabel != null) 'closeLabel': closeLabel,
+      if (switchLabel != null) 'switchLabel': switchLabel,
+    });
     if (bytes == null) return null;
     if (bytes.length < 3 ||
         bytes.length > ImageCarrier.maxFile ||

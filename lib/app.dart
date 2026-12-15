@@ -30,6 +30,7 @@ import 'core/security/external_ingress_coordinator.dart';
 import 'features/identities/add_identity_view.dart';
 import 'features/identities/identities_controller.dart';
 import 'features/home/chat_view.dart';
+import 'features/home/image_transfer.dart';
 import 'features/home/home_controller.dart';
 import 'features/onboarding/create_or_restore_view.dart';
 import 'features/security/unlock_view.dart';
@@ -335,6 +336,9 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
   void _startSharedIntents() {
     if (!AppPlatform.isAndroid && !AppPlatform.isIOS) return;
 
+    ImageTransfer.channel.setMethodCallHandler((call) async {
+      if (mounted && call.method == 'available') _scheduleSharedImage();
+    });
     _sharedTextSub?.cancel();
     final stream = _sharing.mediaStream;
     _sharedTextSub = stream.listen(
@@ -342,6 +346,16 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
     );
 
     Future.microtask(_loadPendingSharedText);
+  }
+
+  void _scheduleSharedImage() {
+    if (!AppPlatform.isAndroid && !AppPlatform.isIOS) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _mayStartExternalIngress()) {
+        _stageExternalIngress(ExternalIngressKind.sharedImage, 'take');
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _loadPendingSharedText() async {
@@ -676,7 +690,10 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
       if (!ref.read(appNeedsUnlockProvider)) {
         await _loadPersistedFsState();
       }
-      if (nextId != null) _scheduleKeyboardPhoto();
+      if (nextId != null) {
+        _scheduleKeyboardPhoto();
+        _scheduleSharedImage();
+      }
       return identity;
     });
   }
@@ -794,6 +811,19 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
     _externalIngressOperationActive = true;
     try {
       switch (item.kind) {
+        case ExternalIngressKind.sharedImage:
+          final ctx = _navKey.currentContext;
+          if (ctx == null ||
+              !ctx.mounted ||
+              ref.read(activeIdentityIdProvider) == null) {
+            return;
+          }
+          await ImageTransfer.receive(ctx, ref, (sender) {
+            if (_mayStartExternalIngress()) {
+              _navKey.currentState?.push(
+                  MaterialPageRoute(builder: (_) => ChatView(contact: sender)));
+            }
+          }, shared: true);
         case ExternalIngressKind.deepLink:
           await _handleIncomingLink(item.text);
         case ExternalIngressKind.sharedText:
@@ -858,6 +888,7 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
     if (state == AppLifecycleState.resumed) {
       Future.microtask(_loadPendingSharedText);
       _scheduleKeyboardPhoto();
+      _scheduleSharedImage();
       if (!ref.read(appNeedsUnlockProvider)) {
         unawaited(ref.read(homeControllerProvider).warmSessionDisplayKeys());
       }
@@ -875,6 +906,7 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
 
   @override
   void dispose() {
+    ImageTransfer.channel.setMethodCallHandler(null);
     _linkSub?.cancel();
     _sharedTextSub?.cancel();
     _identityReloadSub?.close();

@@ -80,14 +80,15 @@ class _Camera extends CameraPlatform {
   }
 }
 
-Future<void> _launch(WidgetTester tester, _Camera camera,
-    void Function(Uint8List?) receive) async {
+Future<void> _launch(
+    WidgetTester tester, _Camera camera, void Function(Uint8List?) receive,
+    {bool scan = false}) async {
   await tester.pumpWidget(MaterialApp(
       home: Scaffold(
           body: Builder(
               builder: (context) => TextButton(
-                  onPressed: () async =>
-                      receive(await showWebcamDialog(context, camera: camera)),
+                  onPressed: () async => receive(await showWebcamDialog(context,
+                      camera: camera, scan: scan)),
                   child: const Text('open'))))));
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
@@ -121,26 +122,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('preview 1'), findsOneWidget);
     expect(api.disposed, [0]);
-    await tester.tap(find.byType(TextButton).last);
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     expect(api.disposed, [0, 1]);
     expect(api.snaps, 0);
     expect(cancelled, isTrue);
   });
 
+  testWidgets('portrait scanner has a centered shutter and no button text',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 568));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _launch(tester, _Camera(), (_) {}, scan: true);
+    final shutter = find.byTooltip('Scan document');
+    expect(shutter, findsOneWidget);
+    expect(find.text('Scan document'), findsNothing);
+    expect(tester.getCenter(shutter).dx, 160);
+    expect(find.byIcon(Icons.document_scanner_outlined), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('permission failure and missing camera allow retry',
       (tester) async {
     final api = _Camera()..devices = 0;
     await _launch(tester, api, (_) {});
-    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byTooltip('Retry'), findsOneWidget);
     api
       ..devices = 1
       ..denied = true;
-    await tester.tap(find.text('Retry'));
+    await tester.tap(find.byTooltip('Retry'));
     await tester.pumpAndSettle();
     expect(api.disposed, [0]);
     api.denied = false;
-    await tester.tap(find.text('Retry'));
+    await tester.tap(find.byTooltip('Retry'));
     await tester.pumpAndSettle();
     expect(find.text('preview 0'), findsOneWidget);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -154,7 +170,7 @@ void main() {
     final api = _Camera();
     Uint8List? result;
     await _launch(tester, api, (value) => result = value);
-    await tester.tap(find.text('Take photo'));
+    await tester.tap(find.byTooltip('Take photo'));
     await tester.pump();
     for (var i = 0; i < 100 && result == null; i++) {
       await tester.runAsync(

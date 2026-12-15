@@ -55,6 +55,39 @@ open class RSIShareViewController: SLComposeServiceViewController {
       return
     }
 
+    // Prefer original bytes over an accompanying caption or URL.
+    if let image = attachments.first(where: { $0.hasItemConformingToTypeIdentifier("public.image") }) {
+      guard let container = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: appGroupId
+      ) else {
+        extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
+        return
+      }
+      let target = container.appendingPathComponent("Library/Caches/layergram-incoming")
+      let type = ["public.png", "public.jpeg", "public.image"].first {
+        image.hasItemConformingToTypeIdentifier($0)
+      } ?? "public.image"
+      image.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, _ in
+        do {
+          try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                   withIntermediateDirectories: true)
+          var data = Data()
+          if let url, let handle = try? FileHandle(forReadingFrom: url) {
+            defer { try? handle.close() }
+            let limit = 16 * 1024 * 1024
+            if let bytes = try handle.read(upToCount: limit + 1), bytes.count <= limit {
+              data = bytes
+            }
+          }
+          try data.write(to: target, options: [.atomic, .completeFileProtection])
+          DispatchQueue.main.async { self?.redirectToHostApp() }
+        } catch {
+          DispatchQueue.main.async { self?.extensionContext?.cancelRequest(withError: error) }
+        }
+      }
+      return
+    }
+
     let group = DispatchGroup()
 
     for provider in attachments {

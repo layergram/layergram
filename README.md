@@ -64,8 +64,10 @@ requires its hybrid session before application data can be sent.
 **Encrypted photos and document scans** are an experimental v3 extension.
 Open a compatible chat and tap the image icon. Choose an image, scan a page,
 or take a new photo with either available camera. Review the secret, choose
-a grid or a public cover, then send the exported PNG as a **file**. On the
-other phone, open the image menu in the sender's chat and select the PNG.
+a grid or a public cover, then share or copy the encrypted PNG. On Android
+and iOS, share the received image to Layergram or use **Paste & Decode**.
+If the messaging app alters the image, send the PNG as a **file** and open
+it from the image menu in the sender's chat.
 Use a client with image support on both sides. A v3 identity by itself is
 insufficient. Clients without the extension can still exchange text.
 

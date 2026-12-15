@@ -143,7 +143,7 @@ Future<({CoverSource source, CoverMode mode})?> showCoverPicker(
 
 typedef CoverPixels = ({CoverMode mode, Uint8List rgb});
 
-enum _ReviewAction { change, share }
+enum _ReviewAction { change, share, copy }
 
 /// Only the verified PNG is retained while a replacement is being chosen.
 /// A cancelled picker returns to that preview without rendering it again.
@@ -156,6 +156,7 @@ Future<Uint8List?> reviewCover(
   required CoverPixels initial,
   required String recipient,
   required String shareLabel,
+  VoidCallback? onCopy,
   required bool Function() current,
   required Future<CoverPixels?> Function(CoverMode) choose,
   required Widget Function(Uint8List) preview,
@@ -234,6 +235,12 @@ Future<Uint8List?> reviewCover(
             onPressed: () => Navigator.pop(ctx, _ReviewAction.change),
             child: Text(PhotoLabel.changeCover.of(context)),
           ),
+          if (png != null && onCopy != null)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.pop(ctx, _ReviewAction.copy),
+              icon: const Icon(Icons.copy),
+              label: Text(MaterialLocalizations.of(ctx).copyButtonLabel),
+            ),
           if (png != null)
             FilledButton(
               onPressed: () => Navigator.pop(ctx, _ReviewAction.share),
@@ -243,6 +250,10 @@ Future<Uint8List?> reviewCover(
       ),
     );
     if (action == null || !context.mounted || !current()) return null;
+    if (action == _ReviewAction.copy) {
+      onCopy?.call();
+      return png;
+    }
     if (action == _ReviewAction.share) return png;
     try {
       candidate = await choose(mode);

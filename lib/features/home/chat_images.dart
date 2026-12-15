@@ -291,15 +291,17 @@ extension _ChatImages on ChatViewState {
     return file.readAsBytes();
   }
 
-  Future<Uint8List?> _capturePhoto() async {
+  Future<Uint8List?> _capturePhoto({bool scan = false}) async {
     final scope = _imageScope;
     if (!AppPlatform.isAndroid && !AppPlatform.isIOS) {
-      return showWebcamDialog(context, scope: scope);
+      return showWebcamDialog(context, scope: scope, scan: scan);
     }
     scope.cancelCapture = () => unawaited(PrivatePhoto.cancel());
     try {
       final bytes = await PrivatePhoto.capture(
-        PhotoLabel.take.of(context),
+        (scan ? PhotoLabel.scan : PhotoLabel.take).of(context),
+        scan: scan,
+        closeLabel: MaterialLocalizations.of(context).closeButtonLabel,
         switchLabel: PhotoLabel.switchCamera.of(context),
       );
       if (!scope.active) {
@@ -444,7 +446,7 @@ extension _ChatImages on ChatViewState {
         final Uint8List bytes;
         if (action == _ImageAction.capture || action == _ImageAction.scan) {
           try {
-            captured = await _capturePhoto();
+            captured = await _capturePhoto(scan: action == _ImageAction.scan);
           } on PlatformException catch (e) {
             if (mounted && current()) {
               _showComposerFailureSnackbar(e.code == 'denied'
@@ -548,6 +550,7 @@ extension _ChatImages on ChatViewState {
             backupExcluded: _excludeFromBackups);
       }
       if (!current() || export.remoteIdentityId != recipient.identityId) return;
+      var copy = false;
       final Uint8List png;
       if (cover == null) {
         scope.release(inspect);
@@ -575,6 +578,7 @@ extension _ChatImages on ChatViewState {
               automatic: automaticCover,
               fullLength: body?.length),
           preview: (bytes) => _PhotoPreview(bytes: bytes),
+          onCopy: ImageTransfer.supported ? () => copy = true : null,
           shareLabel: AppPlatform.isLinux
               ? PhotoLabel.save.of(context)
               : AppStrings.t(context, 'share'),
@@ -585,6 +589,43 @@ extension _ChatImages on ChatViewState {
       scope.release(inspect);
       inspect = null;
       if (!mounted || !current()) return;
+      if (cover == null && ImageTransfer.supported) {
+        final choice = await scope.show<bool>(
+          context: context,
+          builder: (ctx) => AdaptiveDialog(
+            title: Text(PhotoLabel.encrypted.of(ctx)),
+            content: Text(recipient.displayName),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
+              OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  icon: const Icon(Icons.copy),
+                  label: Text(AppStrings.t(ctx, 'copy'))),
+              FilledButton.icon(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  icon:
+                      Icon(AppPlatform.isLinux ? Icons.save : Icons.ios_share),
+                  label: Text(AppPlatform.isLinux
+                      ? PhotoLabel.save.of(ctx)
+                      : AppStrings.t(ctx, 'share'))),
+            ],
+          ),
+        );
+        if (choice == null || !mounted || !current()) return;
+        copy = choice;
+      }
+      if (copy) {
+        await ImageTransfer.copy(png);
+        if (!mounted || !current()) return;
+        await controller.markProtocolV3Exported(export);
+        if (mounted && current()) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(AppStrings.t(context, 'messageCopiedClipboard'))));
+        }
+        return;
+      }
       final filename = cover == null ? 'layergram.png' : 'photo.png';
       final file = XFile.fromData(png, mimeType: 'image/png');
       Future<bool> saveEncrypted() async {
