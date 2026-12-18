@@ -112,7 +112,7 @@ class ChatViewState extends ConsumerState<ChatView> {
           chat.widget.contact.identityId == identityId &&
           chat._imageScope.active &&
           ModalRoute.isCurrentOf(chat.context) == true &&
-          TickerMode.of(chat.context)) {
+          TickerMode.valuesOf(chat.context).enabled) {
         chat.refreshAfterDecodedMessage();
         return true;
       }
