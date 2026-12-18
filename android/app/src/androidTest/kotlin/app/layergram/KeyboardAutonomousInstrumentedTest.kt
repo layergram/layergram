@@ -48,6 +48,26 @@ class KeyboardAutonomousInstrumentedTest {
   }
   private fun data(value: Any?) = response(value)["data"] as Map<*, *>
 
+  @Test fun contactSetupDoesNotStartRuntimeOrExposeUnknownStatuses() {
+    assertEquals("app.layergram.keyboardvalidation", context.packageName)
+    await { done ->
+      context.getSharedPreferences("layergram_prefs", 0).edit().putBoolean("system_keyboard_enabled", true)
+        .putBoolean("system_keyboard_autonomous", true).commit()
+      KeyboardAutonomousHost.initialize(context)
+      KeyboardAutonomousHost.appDeparted()
+      for (code in listOf("addContact", "checkStorage", "chooseContacts", "reviewContacts", "unknown")) {
+        var result = ""
+        KeyboardAutonomousHost.begin("setup", { true },
+          { _, reply -> reply.success(mapOf("status" to code)) },
+          setupRequired = { result = it }) { result = if (it) "granted" else "denied" }
+        assertEquals(if (code == "unknown") "denied" else code, result)
+        assertEquals(false, KeyboardAutonomousHost.isRunning)
+      }
+      KeyboardAutonomousHost.revoke()
+      done(true)
+    }
+  }
+
   @Test fun lateDelegationFailureCannotCancelANewerKeyboardAttempt() {
     assertEquals("app.layergram.keyboardvalidation", context.packageName)
     await { done ->

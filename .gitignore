@@ -90,3 +90,6 @@ specs/private/
 # Environment / secrets
 .env
 .env.*
+
+# Local scoped project memory exchange
+/.memory-gateway/

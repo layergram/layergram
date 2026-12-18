@@ -82,6 +82,10 @@ final class SystemKeyboardHost {
         self.configured = enabled && accepted
         self.traceHost(self.configured ? "configuredOn" : "configuredOff")
         self.defaults.set(self.configured, forKey: Self.enabledKey)
+        if self.isEmbedded, let group = self.groupIdentifier,
+           let shared = UserDefaults(suiteName: group) {
+          KeyboardSetupHint.publish(configured: self.configured, to: shared)
+        }
         result(accepted)
       case "revoke":
         self.revoke()
@@ -478,7 +482,7 @@ private final class SystemKeyboardCustodyChannel {
                           group: String) {
     let file = (try? storage.readCustodyState()) != nil
     let control = (try? storage.readCustodyControl()) != nil
-    let mirror = (try? KeyboardKeychainCustodyMirror.hasAny(group: group)) == true
+    let mirror = (try? KeyboardKeychainCustodyMirror.hasAny(group: group, account: mirrorAccount)) == true
     let container = storage.directoryURL.deletingLastPathComponent().lastPathComponent
     os_log("LayergramCustodyTrace %{public}@", log: .default, type: .info,
            "\(stage) file=\(file) control=\(control) mirror=\(mirror) container=\(container)")
@@ -518,6 +522,13 @@ private final class SystemKeyboardCustodyChannel {
   }
   #endif
 
+  // Synthetic XCTest stores use independent directories and locks. They
+  // must never compete with the app for the active Keychain record.
+  private var mirrorAccount: String {
+    directoryName == KeyboardCustodyStore.directoryName
+      ? KeyboardKeychainCustodyMirror.activeAccount : directoryName
+  }
+
   init(messenger: FlutterBinaryMessenger, groupIdentifier: String?, embedded: Bool,
        directoryName: String, canDelegate: @escaping () -> Bool) {
     self.groupIdentifier = groupIdentifier
@@ -551,18 +562,26 @@ private final class SystemKeyboardCustodyChannel {
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    if call.method == "hasPending" {
-      guard embedded else { result(false); return }
+    if call.method == "hasPending" || call.method == "isolateOrphanForEmptyInstall" {
+      guard embedded else { result(call.method == "hasPending" ? false : nil); return }
       guard let groupIdentifier, UIApplication.shared.isProtectedDataAvailable else {
         result(FlutterError(code: "custodyUnavailable", message: nil, details: nil)); return
       }
       do {
         let storage = try MailboxStorage(appGroupIdentifier: groupIdentifier,
                                         directoryName: directoryName)
+        if call.method == "isolateOrphanForEmptyInstall" {
+          try KeyboardKeychainCustodyMirror.isolateOrphan(group: groupIdentifier, storage: storage, account: mirrorAccount)
+          #if LAYERGRAM_KEYBOARD_TRACE
+          traceState("emptyInstall", storage: storage, group: groupIdentifier)
+          #endif
+          result(nil)
+          return
+        }
         let pending = try storage.withExclusiveLock {
           try storage.readCustodyState() != nil ||
               storage.readCustodyControl() != nil ||
-              KeyboardKeychainCustodyMirror.hasAny(group: groupIdentifier)
+              KeyboardKeychainCustodyMirror.hasAny(group: groupIdentifier, account: mirrorAccount)
         }
         result(pending)
       } catch { result(FlutterError(code: "custodyUnavailable", message: nil, details: nil)) }
@@ -579,7 +598,7 @@ private final class SystemKeyboardCustodyChannel {
       let storage = try MailboxStorage(appGroupIdentifier: groupIdentifier,
                                       directoryName: directoryName)
       let mirror = KeyboardKeychainCustodyMirror(group: groupIdentifier,
-                                                 epoch: epoch.data)
+                                                 epoch: epoch.data, account: mirrorAccount)
       let store = try KeyboardCustodyStore(storage: storage, epoch: epoch.data,
                                            key: key.data, mirror: mirror)
       defer { store.close() }

@@ -168,12 +168,35 @@ final class KeyboardViewController: UIInputViewController {
         case confirm, cancel, newMessage, recipient, secretMessage, window, fingerprint, previewTitle, compose, readMessage
         case globeSwitch, takePhoto, choosePhoto, continuePhoto, finishText
         case confirmPrompt, emptyDraftHint
-        case minimumSystem, openApp, unavailable, noFullAccess
+        case minimumSystem, openApp, enableKeyboard, unavailable, noFullAccess
         case starting, sessionActive, waiting, exported, sessionExpired
         case tooLong, pasteTooLong, emptyPaste, identityImport, noContacts, rejected, chooseRecipient
         case handOffNote
         /// The decoded sender line and the explicit reply shortcut.
         case from, to, replyTo, senderTapHint
+    }
+
+    // Closed set of non-sensitive setup outcomes. No response payload or
+    // contact details are retained once the editor has been invalidated.
+    enum ContactIssue: String, CaseIterable {
+        case addContact, reviewContacts, chooseContacts, checkStorage
+
+        func prompt(_ language: Language) -> String {
+            switch (self, language) {
+            case (.addContact, .italian): return "Aggiungi un contatto in Layergram"
+            case (.addContact, .spanish): return "Añade un contacto en Layergram"
+            case (.addContact, .english): return "Add a contact in Layergram"
+            case (.reviewContacts, .italian): return "Verifica i contatti V3 in Layergram"
+            case (.reviewContacts, .spanish): return "Revisa los contactos V3 en Layergram"
+            case (.reviewContacts, .english): return "Check V3 contacts in Layergram"
+            case (.chooseContacts, .italian): return "Scegli i contatti in Layergram → Sicurezza"
+            case (.chooseContacts, .spanish): return "Elige contactos en Layergram → Seguridad"
+            case (.chooseContacts, .english): return "Choose contacts in Layergram → Security"
+            case (.checkStorage, .italian): return "Contatti illeggibili. Verifica in Layergram"
+            case (.checkStorage, .spanish): return "Error al leer contactos. Revisa Layergram"
+            case (.checkStorage, .english): return "Can’t read contacts. Check Layergram"
+            }
+        }
     }
 
     enum Copy {
@@ -200,9 +223,9 @@ final class KeyboardViewController: UIInputViewController {
                 if language == .spanish { return "Elegir foto para cifrar" }
                 return "Choose photo to encrypt"
             case .continuePhoto:
-                if language == .italian { return "Apri Layergram per la foto" }
-                if language == .spanish { return "Abre Layergram para la foto" }
-                return "Open Layergram for photo"
+                if language == .italian { return "Apri Layergram entro 60 s" }
+                if language == .spanish { return "Abre Layergram en 60 s" }
+                return "Open Layergram within 60s"
             case .finishText:
                 if language == .italian { return "Completa prima il testo" }
                 if language == .spanish { return "Termina primero el texto" }
@@ -307,6 +330,10 @@ final class KeyboardViewController: UIInputViewController {
                 if language == .italian { return "La tastiera richiede iOS 26 o successivo." }
                 if language == .spanish { return "El teclado requiere iOS 26 o posterior." }
                 return "The keyboard requires iOS 26 or later."
+            case .enableKeyboard:
+                if language == .italian { return "Attiva tastiera in Layergram → Sicurezza" }
+                if language == .spanish { return "Activa el teclado en Layergram → Seguridad" }
+                return "Enable keyboard in Layergram → Security"
             case .openApp:
                 if language == .italian {
                     return "Apri e sblocca Layergram"
@@ -518,6 +545,7 @@ final class KeyboardViewController: UIInputViewController {
     private var client: MailboxClient?
     private var session: MailboxClientSession?
     private var lastBootstrapSessionId: Data?
+    private var contactPrompt: (document: String, issue: ContactIssue)?
     #if LAYERGRAM_AUTONOMOUS_KEYBOARD
     private var runtimeBridge: KeyboardRuntimeBridge?
     private var biometricResumeAvailable = false
@@ -591,6 +619,8 @@ final class KeyboardViewController: UIInputViewController {
     private let composeRow = UIStackView()
     private let recipientLabel = UILabel()
     private let recipientRow = UIStackView()
+    // Only the source survives the in-editor recipient picker.
+    private var pendingPhotoCamera: Bool?
     private let photoButtons = UIStackView()
     private let windowLabel = UILabel()
     private let previewLabel = UILabel()
@@ -664,9 +694,10 @@ final class KeyboardViewController: UIInputViewController {
     private var keyboardRootConstraints: [NSLayoutConstraint] = []
     private var screenProtectionEnabled = true
 
+    private lazy var keyboardPreferences = appGroupIdentifier.flatMap { UserDefaults(suiteName: $0) }
+
     private func readScreenProtectionPreference() -> Bool {
-        guard let group = appGroupIdentifier,
-              let defaults = UserDefaults(suiteName: group),
+        guard let defaults = keyboardPreferences,
               let enabled = defaults.object(forKey: Self.screenProtectionPreferenceKey) as? Bool
         else { return true }
         return enabled
@@ -862,6 +893,7 @@ final class KeyboardViewController: UIInputViewController {
     /// `viewDidDisappear` to revoke.
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        contactPrompt = nil
         traceLifecycle("viewWillDisappear")
         #if LAYERGRAM_AUTONOMOUS_KEYBOARD
         if ownInsertionPending { traceLifecycle("viewWillDisappear_exportPending") }
@@ -1011,13 +1043,19 @@ final class KeyboardViewController: UIInputViewController {
                 #if LAYERGRAM_AUTONOMOUS_KEYBOARD
                 if biometricResumeAvailable { return }
                 #endif
-                if status != Copy.string(.openApp, in: locale) {
+                if let prompt = contactPrompt, prompt.document == documentIdentifier,
+                   !isScreenCaptured { return }
+                contactPrompt = nil
+                let hint = KeyboardSetupHint.needsSetup(in: keyboardPreferences)
+                let prompt = Copy.string(hint ? .enableKeyboard : .openApp, in: locale)
+                if status != prompt {
                     traceLifecycle(client.hasLiveWindow() ? "oldBootstrapWindow" : "noBootstrapWindow")
-                    status = Copy.string(.openApp, in: locale)
+                    status = prompt
                     render()
                 }
                 return
             }
+            contactPrompt = nil
             traceLifecycle("newBootstrapWindow")
             session?.revoke()
             let session = try client.attach()
@@ -1045,6 +1083,7 @@ final class KeyboardViewController: UIInputViewController {
             contactQuery = ""
             contactSearchActive = false
             emojiPickerVisible = false
+            pendingPhotoCamera = nil
             pendingSelection = nil
             scrambledIndex = [:]
             scrambleEnabled = false
@@ -1111,6 +1150,12 @@ final class KeyboardViewController: UIInputViewController {
             if reply["status"] as? String == "busy" {
                 if nextDelegationAttempt == 0 { traceLifecycle("delegateBusy") }
                 nextDelegationAttempt = monotonicNow + 250
+                return
+            }
+            if let code = reply["status"] as? String, let issue = ContactIssue(rawValue: code) {
+                traceLifecycle("setup_" + issue.rawValue)
+                invalidateEditor(status: issue.prompt(Copy.language(locale)))
+                contactPrompt = (document, issue)
                 return
             }
             guard reply["status"] as? String == "ok" else {
@@ -1607,6 +1652,14 @@ final class KeyboardViewController: UIInputViewController {
     /// transport, clear every retained label and plaintext value, then render.
     private func invalidateEditor(status newStatus: String, line: Int = #line,
                                   preserveResumeTicket: Bool = false) {
+        // A tap on an inert key still runs the full teardown. Preserve only
+        // the display hint for the same visible editor.
+        let retainedPrompt = contactPrompt.flatMap { prompt in
+            session == nil && started && newStatus == Copy.string(.sessionExpired, in: locale)
+                && prompt.document == documentIdentifier && hasFullAccess && !isScreenCaptured
+                ? prompt : nil
+        }
+        contactPrompt = nil
         traceLifecycle("invalidateLine_\(line)")
         #if LAYERGRAM_AUTONOMOUS_KEYBOARD
         deferredPasteIntent = nil
@@ -1624,7 +1677,8 @@ final class KeyboardViewController: UIInputViewController {
         session?.revoke()
         session = nil
         clearSensitiveValues()
-        status = newStatus
+        contactPrompt = retainedPrompt
+        status = retainedPrompt?.issue.prompt(Copy.language(locale)) ?? newStatus
         render()
     }
 
@@ -1654,6 +1708,7 @@ final class KeyboardViewController: UIInputViewController {
         contactQuery = ""
         contactSearchActive = false
         emojiPickerVisible = false
+        pendingPhotoCamera = nil
         pendingSelection = nil
         // The decoded-sender shortcut dies with every other sensitive value, so
         // an expired, rejected or superseded message can never leave a stale
@@ -1755,6 +1810,9 @@ final class KeyboardViewController: UIInputViewController {
             surface = .contacts
             status = contacts.isEmpty ? Copy.string(.noContacts, in: locale) : Copy.string(.recipient, in: locale)
         case .select:
+            let camera = pendingPhotoCamera
+            pendingPhotoCamera = nil
+            let requested = pendingSelection
             if let confirmed = policy.selection() {
                 #if LAYERGRAM_AUTONOMOUS_KEYBOARD
                 if let previous = recipientAfterOwnExport,
@@ -1780,6 +1838,15 @@ final class KeyboardViewController: UIInputViewController {
             confirmLabel.text = nil
             confirmLabel.accessibilityLabel = nil
             surface = .keys
+            if let camera {
+                guard Self.matchesPhotoRecipient(requested, pendingSelection) else {
+                    policy.clearSelection()
+                    pendingSelection = nil
+                    status = Copy.string(.unavailable, in: locale)
+                    return
+                }
+                startPhoto(camera: camera)
+            }
         case .prepare:
             guard let pendingId = policy.pendingId() else {
                 invalidateEditor(status: Copy.string(.unavailable, in: locale))
@@ -1822,6 +1889,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleFailure(_ statusCode: String) {
+        pendingPhotoCamera = nil
         // Every closed failure clears the whole sensitive surface and drops the
         // transport. Nothing is retried and nothing decoded earlier survives.
         let newStatus: String
@@ -2021,7 +2089,7 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Actions
 
-    private func requestContacts() {
+    private func requestContacts(photoCamera: Bool? = nil) {
         guard hasFullAccess else {
             invalidateEditor(status: Copy.string(.noFullAccess, in: locale))
             return
@@ -2032,6 +2100,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         guard queue(.contacts) else { return }
+        pendingPhotoCamera = photoCamera
         status = Copy.string(.waiting, in: locale)
         render()
     }
@@ -2077,6 +2146,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     func cancelConfirmation() {
+        pendingPhotoCamera = nil
         guard policy.liveControl(snapshot()) else {
             invalidateEditor(status: Copy.string(.sessionExpired, in: locale))
             return
@@ -2651,7 +2721,6 @@ final class KeyboardViewController: UIInputViewController {
     // The key rows end at the input view's lower inset. The system owns any
     // separate Face ID input-mode area below our view.
     private static let preferredHeight: CGFloat = 296
-    private static let selectedRecipientMinimumExtraHeight: CGFloat = 30
     private static let maximumContactHeight: CGFloat = 740
     /// UIKit's answer is unreliable before the extension is attached to a
     /// host editor. The initial unattached render omits our globe; attachment
@@ -2912,9 +2981,7 @@ final class KeyboardViewController: UIInputViewController {
         composeRow.alignment = .center
         composeRow.spacing = 6
         composeRow.accessibilityIdentifier = "layergram.compose.row"
-        composeRow.addArrangedSubview(composeContactsButton)
         composeRow.addArrangedSubview(draftBox)
-        composeRow.addArrangedSubview(composeActionSlot)
         let composeHeight = composeRow.heightAnchor.constraint(equalToConstant: 58)
         composeHeight.priority = UILayoutPriority(999)
         composeHeight.isActive = true
@@ -3142,6 +3209,11 @@ final class KeyboardViewController: UIInputViewController {
         recipientRow.axis = .horizontal
         recipientRow.isLayoutMarginsRelativeArrangement = true
         recipientRow.layoutMargins = UIEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
+        recipientRow.alignment = .center
+        recipientRow.spacing = 6
+        recipientRow.addArrangedSubview(composeContactsButton)
+        recipientLabel.isUserInteractionEnabled = true
+        recipientLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapContacts)))
         recipientRow.addArrangedSubview(recipientLabel)
         for camera in [false, true] {
             let button = UIButton(type: .system)
@@ -3150,10 +3222,13 @@ final class KeyboardViewController: UIInputViewController {
             button.accessibilityLabel = Copy.string(camera ? .takePhoto : .choosePhoto, in: locale)
             button.setImage(UIImage(systemName: camera ? "camera" : "photo.on.rectangle"), for: .normal)
             button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            button.tintColor = Self.textAccent
             button.addTarget(self, action: #selector(requestPhoto(_:)), for: .touchUpInside)
             photoButtons.addArrangedSubview(button)
         }
         recipientRow.addArrangedSubview(photoButtons)
+        recipientRow.addArrangedSubview(composeActionSlot)
         let header = UIStackView(arrangedSubviews: [statusRow, recipientRow])
         header.axis = .vertical
         header.spacing = 5
@@ -3172,8 +3247,7 @@ final class KeyboardViewController: UIInputViewController {
         content.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         // Secondary controls appear only on contacts/preview/confirmation or
-        // when a decoded preview can be reopened. Ordinary composition keeps
-        // all three primary controls beside the two-line local message field.
+        // when a decoded preview can be reopened. The toolbar sits above the draft.
         shortcutsContainer.addArrangedSubview(shortcutsStack)
         shortcutsContainer.axis = .vertical
         shortcutsContainer.spacing = 6
@@ -3260,14 +3334,8 @@ final class KeyboardViewController: UIInputViewController {
             let ceiling = screen.height >= screen.width ? Self.maximumContactHeight : 340
             target = min(ceiling, max(Self.preferredHeight, screen.height * 0.82))
         } else if surface == .keys {
-            // Showing a recipient adds the label, its vertical margins and the
-            // gap inside the header. A fixed 30 pt allowance clips larger text
-            // sizes, and changing the selection must resize the input view in
-            // the same render pass.
-            let recipientExtraHeight = recipientRow.isHidden ? 0 : max(
-                Self.selectedRecipientMinimumExtraHeight,
-                max(ceil(recipientLabel.intrinsicContentSize.height), photoButtons.isHidden ? 0 : 38)
-                    + recipientRow.layoutMargins.top + recipientRow.layoutMargins.bottom + 5)
+            let recipientExtraHeight = max(ceil(recipientLabel.intrinsicContentSize.height), 44)
+                + recipientRow.layoutMargins.top + recipientRow.layoutMargins.bottom + 5
             target = Self.preferredHeight
                 + (displayedSender == nil ? 0 : Self.actionBarMinimumHeight + 6)
                 + recipientExtraHeight
@@ -3285,7 +3353,11 @@ final class KeyboardViewController: UIInputViewController {
         let startedAt = CACurrentMediaTime()
         defer { traceSlow("render", since: startedAt) }
         #endif
+        #if LAYERGRAM_KEYBOARD_TRACE
+        statusLabel.text = "TEST · \(status)"
+        #else
         statusLabel.text = "●  \(status)"
+        #endif
         statusLabel.textColor = status == Copy.string(.sessionActive, in: locale)
             ? Self.textAccent : .secondaryLabel
         draftView.text = draft
@@ -3306,20 +3378,17 @@ final class KeyboardViewController: UIInputViewController {
             : Copy.string(.pasteDecrypt, in: locale)
         updateDraftCaret()
         draftView.accessibilityLabel = nil
-        photoButtons.isHidden = surface != .keys || !policy.hasSelection
+        recipientRow.isHidden = surface != .keys
+        recipientLabel.textColor = pendingSelection == nil ? .secondaryLabel : .label
         if let name = pendingSelection?.name {
             recipientLabel.attributedText = Self.contactHeading(
                 name, font: recipientLabel.font,
                 securityPhase: pendingSelection?.securityPhase,
                 showUnknownShield: surface != .confirmation)
             recipientLabel.accessibilityLabel = "\(Copy.string(.to, in: locale)): \(name), \(Self.securityPhaseLabel(pendingSelection?.securityPhase, language: Copy.language(locale)))"
-            recipientLabel.isHidden = false
-            recipientRow.isHidden = false
         } else {
-            recipientLabel.text = nil
+            recipientLabel.text = Copy.string(.recipient, in: locale)
             recipientLabel.accessibilityLabel = nil
-            recipientLabel.isHidden = true
-            recipientRow.isHidden = true
         }
         updateKeyboardHeight()
         updateWindowLabel()
@@ -3546,6 +3615,14 @@ final class KeyboardViewController: UIInputViewController {
 
     /// iOS exposes the input-mode switcher outside the keyboard on Face ID
     /// devices. Add our own globe only when UIKit explicitly requires it.
+    // A compact host can impose a height below our requested toolbar layout.
+    // Let the four equal key rows yield before clipping the session status.
+    private func preferKeyHeight(_ key: UIView) {
+        let height = key.heightAnchor.constraint(equalToConstant: Self.keyRowHeight)
+        height.priority = UILayoutPriority(998)
+        height.isActive = true
+    }
+
     private func bottomRow() -> UIStackView {
         let row = UIStackView()
         row.axis = .horizontal
@@ -3584,7 +3661,7 @@ final class KeyboardViewController: UIInputViewController {
         space.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         for key in [layerButton, emoji, space, newline] + (globe.map { [$0] } ?? []) {
-            key.heightAnchor.constraint(equalToConstant: Self.keyRowHeight).isActive = true
+            preferKeyHeight(key)
         }
         row.addArrangedSubview(layerButton)
         if let globe { row.addArrangedSubview(globe) }
@@ -3630,7 +3707,7 @@ final class KeyboardViewController: UIInputViewController {
                 button.tag = key.textTag ?? 0
                 Self.identifyTextKey(button, slot: textSlot)
                 textSlot += 1
-                button.heightAnchor.constraint(equalToConstant: Self.keyRowHeight).isActive = true
+                preferKeyHeight(button)
                 row.addArrangedSubview(button)
             }
             keysStack.addArrangedSubview(insetRow(row, descriptor.inset))
@@ -3660,12 +3737,12 @@ final class KeyboardViewController: UIInputViewController {
             button.tag = key.textTag ?? 0
             Self.identifyTextKey(button, slot: textSlot)
             textSlot += 1
-            button.heightAnchor.constraint(equalToConstant: Self.keyRowHeight).isActive = true
+            preferKeyHeight(button)
             actionRow.addArrangedSubview(button)
         }
         actionRow.addArrangedSubview(backspaceButton)
         for button in actionRow.arrangedSubviews.compactMap({ $0 as? UIButton }) {
-            button.heightAnchor.constraint(equalToConstant: Self.keyRowHeight).isActive = true
+            preferKeyHeight(button)
         }
         keysStack.addArrangedSubview(insetRow(actionRow, true))
         let bottom = bottomRow()
@@ -4391,16 +4468,32 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func requestPhoto(_ sender: UIButton) {
-        guard surface == .keys, hasFullAccess, operation == nil,
-              policy.liveControl(snapshot()), policy.hasSelection,
-              let contact = pendingSelection, let group = appGroupIdentifier else { return }
+        startPhoto(camera: sender.tag == 1)
+    }
+
+    static func matchesPhotoRecipient(_ requested: KeyboardContact?, _ confirmed: KeyboardContact?) -> Bool {
+        guard let requested, let confirmed, !requested.id.isEmpty, !requested.fingerprint.isEmpty else { return false }
+        return requested.id == confirmed.id && requested.fingerprint == confirmed.fingerprint
+    }
+
+    private func startPhoto(camera: Bool) {
+        guard surface == .keys, operation == nil else { return }
+        guard hasFullAccess, policy.liveControl(snapshot()) else {
+            requestContacts()
+            return
+        }
         guard draft.isEmpty else {
             status = Copy.string(.finishText, in: locale)
             render()
             return
         }
+        guard policy.hasSelection, let contact = pendingSelection else {
+            requestContacts(photoCamera: camera)
+            return
+        }
+        guard let group = appGroupIdentifier else { return }
         let queued = KeyboardPhotoRequest.enqueue(group: group, id: contact.id,
-            fingerprint: contact.fingerprint, camera: sender.tag == 1)
+            fingerprint: contact.fingerprint, camera: camera)
         status = Copy.string(queued ? .continuePhoto : .unavailable, in: locale)
         render()
         UIAccessibility.post(notification: .announcement, argument: status)
@@ -4489,6 +4582,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func tapBackToKeys() {
+        pendingPhotoCamera = nil
         guard policy.liveControl(snapshot()) else {
             invalidateEditor(status: Copy.string(.sessionExpired, in: locale))
             return

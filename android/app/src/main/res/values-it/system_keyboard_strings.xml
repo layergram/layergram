@@ -65,4 +65,8 @@
     <string name="sk_take_photo">Scatta foto da cifrare</string>
     <string name="sk_choose_photo">Scegli foto da cifrare</string>
     <string name="sk_finish_text">Completa prima il testo</string>
+    <string name="sk_add_contact">Aggiungi un contatto in Layergram</string>
+    <string name="sk_review_contacts">Verifica i contatti V3 in Layergram</string>
+    <string name="sk_choose_contacts">Scegli i contatti in Layergram → Sicurezza</string>
+    <string name="sk_check_storage">Contatti illeggibili. Verifica in Layergram</string>
 </resources>

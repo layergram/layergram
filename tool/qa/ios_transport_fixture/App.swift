@@ -20,6 +20,13 @@ final class TransportScene: UIResponder, UIWindowSceneDelegate {
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
              options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
+    if ProcessInfo.processInfo.environment["LAYERGRAM_QA_PHOTOS"] == "1" {
+      let window = UIWindow(windowScene: scene)
+      window.rootViewController = PhotoRelay()
+      window.makeKeyAndVisible()
+      self.window = window
+      return
+    }
     let candidate = ProcessInfo.processInfo.environment["LAYERGRAM_QA_INCOMING_CARRIER"]
     let incoming = candidate.flatMap { text in
       text.utf16.count <= 4_000 && (text.hasPrefix("p1.") || text.hasPrefix("m3.") || text.hasPrefix("b3."))
@@ -85,5 +92,61 @@ final class TransportScene: UIResponder, UIWindowSceneDelegate {
     window.rootViewController = controller
     window.makeKeyAndVisible()
     self.window = window
+  }
+}
+
+/// Only developer-staged, synthetic carriers. Never inspect the general clipboard.
+private final class PhotoRelay: UIViewController {
+  private let status = UILabel()
+  private var started = false
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    guard !started else { return }
+    started = true
+    view.backgroundColor = .systemBackground
+    status.frame = view.bounds.insetBy(dx: 24, dy: 60)
+    status.numberOfLines = 0
+    status.textAlignment = .center
+    view.addSubview(status)
+    status.text = "Transport · PNG / JPEG"
+    let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    let input = root.appendingPathComponent("qa-in")
+    let output = root.appendingPathComponent("qa-out")
+    do {
+      try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+      var count = 0
+      for name in ["grid", "cover", "exact", "full", "twice"] {
+        try autoreleasepool {
+          let url = input.appendingPathComponent(name + (name == "twice" ? ".jpg" : ".png"))
+          guard FileManager.default.fileExists(atPath: url.path) else { return }
+          guard let length = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                (1...16777216).contains(length) else { throw CocoaError(.fileReadCorruptFile) }
+          let original = try Data(contentsOf: url)
+          let type = name == "twice" ? "public.jpeg" : "public.png"
+          let boardName = UIPasteboard.Name(rawValue: UUID().uuidString)
+          guard let board = UIPasteboard(name: boardName, create: true) else { throw CocoaError(.fileWriteUnknown) }
+          defer { UIPasteboard.remove(withName: boardName) }
+          board.setItems([[type: original]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+          guard let bytes = board.data(forPasteboardType: type), bytes == original,
+                let image = UIImage(data: bytes), image.size.width * image.size.height <= 16000000 else {
+            throw CocoaError(.fileReadCorruptFile)
+          }
+          func save(_ data: Data?, _ suffix: String) throws {
+            guard let data else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: output.appendingPathComponent(name + "-" + suffix),
+                           options: [.atomic, .completeFileProtection])
+          }
+          try save(bytes, "copy.bin")
+          try save(image.pngData(), "lossless.png")
+          for q in [95, 85, 75] {
+            try save(image.jpegData(compressionQuality: CGFloat(q) / 100), "q\(q).jpg")
+          }
+          count += 1
+        }
+      }
+      try Data(String(count).utf8).write(to: output.appendingPathComponent("ready"), options: .atomic)
+      status.text = "Transport · \(count) immagini elaborate"
+    } catch { status.text = "Transport · errore" }
   }
 }

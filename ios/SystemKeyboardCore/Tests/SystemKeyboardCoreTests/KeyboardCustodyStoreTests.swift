@@ -33,6 +33,30 @@ final class KeyboardCustodyStoreTests: XCTestCase {
         try KeyboardCustodyStore(storage: storage, epoch: epoch, key: key)
     }
 
+    func testEmptyInstallationIsolatesOnlyMirrorWithoutEitherFile() throws {
+        var moves = 0
+        func isolate() throws {
+            try KeyboardKeychainCustodyMirror.isolateOrphan(storage: storage) { moves += 1 }
+        }
+        try isolate()
+        XCTAssertEqual(moves, 1)
+        try storage.writeCustodyControl(Data([1]))
+        try isolate()
+        try storage.writeCustodyState(Data([2]))
+        try isolate()
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("custody.control"))
+        try isolate()
+        XCTAssertEqual(moves, 1)
+        XCTAssertEqual(try storage.readCustodyState(), Data([2]))
+    }
+
+    func testOrphanIsolationPropagatesFailureAndReleasesLock() throws {
+        XCTAssertThrowsError(try KeyboardKeychainCustodyMirror.isolateOrphan(storage: storage) {
+            throw KeyboardCustodyStore.Failure.conflict
+        })
+        try owner().prepare(Data("new".utf8))
+    }
+
     func testPrepareDoesNotGrantAndActivationCannotRepeat() throws {
         let app = try owner()
         try app.prepare(Data("initial".utf8))

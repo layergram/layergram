@@ -9,6 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:layergram/core/crypto/models.dart';
+import 'package:layergram/core/crypto/fs_message_classification.dart';
+import 'package:layergram/core/images/image_format.dart';
 import 'package:layergram/core/crypto/v3/identity_v3_adapter.dart';
 import 'package:layergram/core/crypto/v3/ml_kem_768.dart';
 import 'package:layergram/core/crypto/v3/public_identity_v3.dart';
@@ -107,7 +109,12 @@ class _FakeMessagesRepository extends MessagesRepository {
   final List<MessageRecord> messages;
 
   @override
-  Stream<List<MessageRecord>> watchAll() => Stream.value(messages);
+  Stream<List<MessageRecord>> watchAll() {
+    subscriptions++;
+    return Stream.value(messages);
+  }
+
+  int subscriptions = 0;
 
   @override
   Future<List<MessageRecord>> getAllMessages() async => messages;
@@ -173,6 +180,55 @@ void main() {
     await tester.tap(find.byIcon(Icons.person_add_alt_1).first);
     await _pumpNavigation(tester);
     expect(find.byType(AddIdentityView), findsOneWidget);
+  });
+
+  testWidgets('first image icon comes from the active projection and hides on lock',
+      (tester) async {
+    final contacts = _FakeIdentitiesRepository([const RemoteIdentity(
+        identityId: 'ada', publicKeyBase64: 'test',
+        fingerprint: 'AA-BB', displayName: 'Ada', verified: true)]);
+    addTearDown(contacts.dispose);
+    await _pumpShell(tester, clipboardText: '', identitiesRepository: contacts,
+      tag: 'active', messages: const [
+        MessageRecord(id: 'v3m:first', senderId: 'ada', recipientId: 'local-owner',
+          timestamp: 1, direction: 'incoming', protocolVersion: 3,
+          fsClassification: FsMessageClassification.preFs, keyTag: 'active',
+          preFsImageManifest: 'sealed', text: ImageFormatV1.compactLabel),
+        MessageRecord(id: 'v3m:other', senderId: 'other-key', recipientId: 'local-owner',
+          timestamp: 2, direction: 'incoming', protocolVersion: 3,
+          fsClassification: FsMessageClassification.preFs, keyTag: 'other',
+          preFsImageManifest: 'sealed', text: ImageFormatV1.compactLabel),
+      ]);
+    final scope = ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+    expect(find.text('Ada'), findsOneWidget);
+    expect(find.text('other-key'), findsNothing);
+    expect(find.text('🖼'), findsOneWidget);
+    scope.read(hideChatPreviewProvider.notifier).state = true;
+    await tester.pump();
+    expect(find.text('🖼'), findsNothing);
+    scope.read(hideChatPreviewProvider.notifier).state = false;
+    await tester.pump();
+    expect(find.text('🖼'), findsOneWidget);
+    scope.read(appNeedsUnlockProvider.notifier).state = true;
+    await tester.pump();
+    expect(find.text('🖼'), findsNothing);
+    expect(find.text('Ada'), findsNothing);
+  });
+
+  testWidgets('inbox reuses a single message subscription during search',
+      (tester) async {
+    final contacts = _FakeIdentitiesRepository();
+    addTearDown(contacts.dispose);
+    await _pumpShell(tester, clipboardText: '', identitiesRepository: contacts);
+    final scope = ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+    final repo = scope.read(messagesRepositoryProvider) as _FakeMessagesRepository;
+    final initial = repo.subscriptions;
+    expect(initial, greaterThan(0));
+    for (final query in ['A', 'Ad', 'Ada', '']) {
+      await tester.enterText(find.byType(TextField), query);
+      await _pumpNavigation(tester);
+    }
+    expect(repo.subscriptions, initial);
   });
 
   testWidgets('search survives rotation, narrow windows and large text',
@@ -426,6 +482,7 @@ Future<void> _pumpShell(
   required String clipboardText,
   required _FakeIdentitiesRepository identitiesRepository,
   Size size = const Size(600, 900),
+  String? tag,
   List<MessageRecord> messages = const [],
 }) async {
   final messagesRepository = _FakeMessagesRepository(messages);
@@ -444,6 +501,7 @@ Future<void> _pumpShell(
         ),
         identitiesRepositoryProvider.overrideWithValue(identitiesRepository),
         messagesRepositoryProvider.overrideWithValue(messagesRepository),
+        if (tag != null) effectiveKeyTagProvider.overrideWithValue(tag),
         identitiesControllerProvider.overrideWith(
           (ref) => _IdentityPasteTestController(ref),
         ),

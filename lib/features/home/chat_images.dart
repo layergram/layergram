@@ -79,7 +79,9 @@ extension _ChatImages on ChatViewState {
   }
 
   Future<void> _openAttachment(MessageRecord message) async {
-    if (!mounted || _openingImage || _exporting || message.isDeleted) return;
+    if (!mounted || _openingImage || (_exporting && !_receivingImage) || message.isDeleted) {
+      return;
+    }
     if ((message.direction == 'incoming'
             ? message.senderId
             : message.recipientId) !=
@@ -131,8 +133,8 @@ extension _ChatImages on ChatViewState {
       }
     } finally {
       expiry?.cancel();
-      scope.release(bytes);
       _openingImage = false;
+      scope.release(bytes);
     }
   }
 
@@ -161,9 +163,7 @@ extension _ChatImages on ChatViewState {
             })>(
         context: context,
         builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
-              final full = quality == _ImageQuality.original ||
-                  (quality == _ImageQuality.automatic &&
-                      plan.kind != ImageKind.photo);
+              final full = quality == _ImageQuality.original;
               final bytes =
                   full ? (rectify ? plan.corrected : plan.full) : reduced;
               void accept(_PhotoTransport transport) {
@@ -232,13 +232,14 @@ extension _ChatImages on ChatViewState {
                   OutlinedButton(
                       onPressed: bytes == null
                           ? null
-                          : () => accept(_PhotoTransport.colors),
-                      child: Text(PhotoLabel.exportGrid.of(context))),
-                  FilledButton(
-                      onPressed: bytes == null
-                          ? null
                           : () => accept(_PhotoTransport.cover),
                       child: Text(PhotoLabel.chooseCover.of(context))),
+                  FilledButton.icon(
+                      icon: const Icon(Icons.grid_on),
+                      onPressed: bytes == null
+                          ? null
+                          : () => accept(_PhotoTransport.colors),
+                      label: Text(PhotoLabel.exportGrid.of(context))),
                 ],
               );
             }));
@@ -288,7 +289,7 @@ extension _ChatImages on ChatViewState {
     if (await file.length() > ImageCarrier.maxFile) {
       throw const FormatException();
     }
-    return file.readAsBytes();
+    return PrivatePhoto.writableFrame(await file.readAsBytes());
   }
 
   Future<Uint8List?> _capturePhoto({bool scan = false}) async {
@@ -340,7 +341,9 @@ extension _ChatImages on ChatViewState {
               .buffer
               .asUint8List(),
       };
-      if (bytes == null) return null;
+      // Cancelling the system picker only abandons this cover. The loop
+      // checks the original identity and session before showing another one.
+      if (bytes == null) continue;
       try {
         if (!current()) return null;
         if (secret != null &&
@@ -392,7 +395,7 @@ extension _ChatImages on ChatViewState {
     CoverPixels? cover;
     var automaticCover = false;
     ImagePlan? prepared;
-    _setImageBusy(true);
+    _setImageBusy(true, receiving: action == _ImageAction.receive);
     try {
       late final V3ChatOutboundExport export;
       if (action == _ImageAction.retry) {
@@ -465,7 +468,15 @@ extension _ChatImages on ChatViewState {
         }
         scope.hold(captured);
         if (action == _ImageAction.receive) {
-          final carrier = await compute(FullImage.read, bytes);
+          late final ImagePacket carrier;
+          try {
+            carrier = await compute(FullImage.read, bytes);
+          } on FormatException {
+            if (mounted && current()) {
+              _showComposerFailureSnackbar(PhotoLabel.unreadable.of(context));
+            }
+            return;
+          }
           if (!current()) return;
           final outcome = await controller
               .receiveImage(carrier.sealed, recipient, body: carrier.body);
@@ -478,11 +489,6 @@ extension _ChatImages on ChatViewState {
           }
           if (outcome?.kind != DecodeKind.success) {
             throw const FormatException();
-          }
-          if (outcome!.payload!.text != ImageManifest.label) {
-            final preview = ImagePayload.preview(outcome.payload!.text);
-            if (preview == null) throw const FormatException();
-            scope.release(preview);
           }
           return;
         }
@@ -513,20 +519,25 @@ extension _ChatImages on ChatViewState {
         scope.release(captured);
         captured = null;
         if (!mounted || !current()) return;
-        final choice = await _chooseQuality(
+        var choice = await _chooseQuality(
             plan, recipient.displayName, status.activeSessionCount > 0);
-        if (choice == null || !mounted || !current()) return;
-        inspect = choice.bytes;
-        for (final unused in [plan.full, plan.corrected, plan.reduced]) {
-          if (!identical(unused, inspect)) scope.release(unused);
-        }
-        automaticCover = choice.automatic;
-        if (choice.transport == _PhotoTransport.cover) {
+        while (choice != null && choice.transport == _PhotoTransport.cover) {
+          if (!current()) return;
           cover = await _chooseCover(current,
               secret: secretFile,
               fullLength: choice.full ? choice.bytes.length + 28 : null,
               automatic: choice.automatic);
-          if (cover == null || !current()) return;
+          if (!current()) return;
+          if (cover != null) break;
+          // Back from the cover sheet returns to the original secret preview.
+          choice = await _chooseQuality(
+              plan, recipient.displayName, status.activeSessionCount > 0);
+        }
+        if (choice == null || !mounted || !current()) return;
+        automaticCover = choice.automatic;
+        inspect = choice.bytes;
+        for (final unused in [plan.full, plan.corrected, plan.reduced]) {
+          if (!identical(unused, inspect)) scope.release(unused);
         }
         late final String payload;
         if (choice.full) {
@@ -601,12 +612,12 @@ extension _ChatImages on ChatViewState {
                   child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel)),
               OutlinedButton.icon(
                   onPressed: () => Navigator.pop(ctx, true),
-                  icon: const Icon(Icons.copy),
+                  icon: const Icon(Icons.copy_outlined, size: 20),
                   label: Text(AppStrings.t(ctx, 'copy'))),
               FilledButton.icon(
                   onPressed: () => Navigator.pop(ctx, false),
                   icon:
-                      Icon(AppPlatform.isLinux ? Icons.save : Icons.ios_share),
+                      Icon(AppPlatform.isLinux ? Icons.save : Icons.ios_share_outlined, size: 20),
                   label: Text(AppPlatform.isLinux
                       ? PhotoLabel.save.of(ctx)
                       : AppStrings.t(ctx, 'share'))),
@@ -660,10 +671,11 @@ extension _ChatImages on ChatViewState {
     } on Object {
       if (mounted && current()) {
         _showComposerFailureSnackbar(action == _ImageAction.receive
-            ? PhotoLabel.unreadable.of(context)
+            ? PhotoLabel.receiveFailed.of(context)
             : PhotoLabel.failed.of(context));
       }
     } finally {
+      if (mounted) _setImageBusy(false);
       for (final pixels in [
         captured,
         prepared?.full,
@@ -674,7 +686,6 @@ extension _ChatImages on ChatViewState {
         scope.release(pixels);
       }
       if (cover != null) cover.rgb.fillRange(0, cover.rgb.length, 0);
-      if (mounted) _setImageBusy(false);
     }
   }
 }

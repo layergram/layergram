@@ -14,10 +14,12 @@
 
 import 'dart:io';
 
+import 'package:hive/hive.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../utils/app_platform.dart';
 import 'local_database.dart';
+import 'local_identity_vault.dart';
 import 'secure_storage.dart';
 
 /// Distinguishes a complete iOS reinstall from an in-place app update.
@@ -46,6 +48,23 @@ class IosInstallationBoundary {
       documents: await getApplicationDocumentsDirectory(),
       resetAppSecureStorage: secureStorage.resetForFreshIosInstallation,
     ).prepare();
+  }
+
+  /// Before onboarding, after Hive opens and before any data migration.
+  /// A reinstall can retain the keyboard mirror even after the app's own
+  /// Keychain service was reset. A missing parsed identity alone is not
+  /// sufficient evidence: preserve malformed vaults and all private journals.
+  static Future<void> isolateKeyboardOrphanIfEmpty({
+    required SecureStorageService secureStorage,
+    required Future<void> Function() isolate,
+  }) async {
+    if (Hive.box<Map>(LocalDatabase.messagesBoxName).isNotEmpty ||
+        Hive.box<Map>(LocalDatabase.identitiesBoxName).isNotEmpty ||
+        Hive.box<Map>(LocalDatabase.chatMetaBoxName).isNotEmpty) {
+      return;
+    }
+    if (await secureStorage.read(LocalIdentityVault.storageKey) != null) return;
+    await isolate();
   }
 
   Future<void> prepare() async {

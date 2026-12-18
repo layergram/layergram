@@ -68,6 +68,23 @@ void main() {
         chatMetaKey: SecretKey(Uint8List(32)),
       );
 
+  test('empty and unreadable contact records remain distinguishable', () async {
+    final repo = IdentitiesRepository(ownerIdentityId: 'owner');
+    addTearDown(repo.dispose);
+    Future<void> load() => repo.setActiveContext(
+        scopeToken: 'scope',
+        encryptionKey: SecretKey(keyBytes),
+        selfIdentity: null);
+    await load();
+    expect(await repo.watchRemote().first, isEmpty);
+    expect(repo.contactReadIncomplete, isFalse);
+    await Hive.box<Map>(LocalDatabase.identitiesBoxName)
+        .put('r|scope', {'invalid': true});
+    await load();
+    expect(await repo.watchRemote().first, isEmpty);
+    expect(repo.contactReadIncomplete, isTrue);
+  });
+
   test('cold contact provider waits for its asynchronous encryption context',
       () async {
     final contact = RemoteIdentity(

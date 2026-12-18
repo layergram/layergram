@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
+if [[ "${1:-}" == photo_sender ]]; then root="$root/../photo_sender"; fi
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the installed Android SDK}"
 build_tools="${LAYERGRAM_QA_BUILD_TOOLS:-35.0.0}"
 platform="${LAYERGRAM_QA_ANDROID_PLATFORM:-android-35}"

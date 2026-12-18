@@ -20,7 +20,11 @@ void main() {
         home: SystemKeyboardSetupGuide(iosOverride: true),
       ),
     ));
-    expect(find.textContaining('Aggiungi nuova tastiera'), findsOneWidget);
+    expect(find.textContaining('Aggiungi nuova tastiera → $iosKeyboardName.'),
+        findsOneWidget);
+    await tester.scrollUntilVisible(
+        find.textContaining('scegliere la tastiera $iosKeyboardName.'), 80);
+    expect(find.textContaining('tieni premuto il globo'), findsOneWidget);
     expect(find.textContaining('Accesso completo'), findsOneWidget);
     await tester.scrollUntilVisible(
         find.byKey(const ValueKey('system-keyboard-guide-open-settings')), 100);

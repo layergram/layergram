@@ -411,7 +411,12 @@ object SystemKeyboardBroker {
     if (KeyboardAutonomousHost.enabled()) {
       val generation = editorSession.generation ?: run { callback(BrokerOutcome.Failure(STATUS_UNAVAILABLE)); return }
       KeyboardAutonomousHost.begin(generation.nonce, { editorSession.isCurrent(generation) && serviceVisible && !isKeyguardLocked() },
-        { args, result -> engineChannel?.invokeMethod("request", args, result) ?: result.success(null) }) { success ->
+        { args, result -> engineChannel?.invokeMethod("request", args, result) ?: result.success(null) },
+        setupRequired = { status ->
+          if (editorSession.isCurrent(generation) && serviceVisible && !isKeyguardLocked()) {
+            callback(BrokerOutcome.Failure(status))
+          }
+        }) { success ->
           if (!editorSession.isCurrent(generation)) return@begin
           if (success) requestBeginOnChannel(callback) else callback(BrokerOutcome.Failure(STATUS_UNAVAILABLE))
         }

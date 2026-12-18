@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import '../../core/images/image_carrier.dart';
@@ -43,9 +42,9 @@ abstract final class PrivatePhoto {
     return writableFrame(bytes);
   }
 
-  // The chat wipes owned frames on completion and cancellation.
-  @visibleForTesting
+  // Native gallery, clipboard and camera buffers can all be read-only.
   static Uint8List writableFrame(Uint8List bytes) {
+    if (bytes.isEmpty) return Uint8List(0);
     try {
       bytes[0] = bytes[0];
       return bytes;

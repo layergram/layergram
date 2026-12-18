@@ -45,6 +45,20 @@ void main() {
     await Hive.box<Map>(LocalDatabase.messagesBoxName).clear();
   });
 
+  testWidgets('a shared image refreshes only the visible matching chat',
+      (tester) async {
+    await _pumpChat(tester, chatMetaRepository: _TestChatMetaRepository());
+    final state = tester.state<ChatViewState>(find.byType(ChatView));
+    expect(ChatViewState.refreshVisible(state.ref, 'other'), isFalse);
+    expect(ChatViewState.refreshVisible(state.ref, _contact.identityId), isTrue);
+    await tester.pumpAndSettle();
+    Navigator.of(state.context).push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('another route'))));
+    await tester.pumpAndSettle();
+    expect(ChatViewState.refreshVisible(state.ref, _contact.identityId), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('photo tip is shown once per installation and first tap opens menu',
       (tester) async {
     const text = 'Da qui puoi inviare e ricevere immagini e scansioni di documenti con crittografia end-to-end.';

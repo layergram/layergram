@@ -8,7 +8,17 @@ import '../../core/crypto/models.dart';
 import '../../core/crypto/v3/identity_v3_adapter.dart';
 import '../../core/crypto/v3/public_identity_v3.dart';
 
-/// Builds the bounded contact snapshot handed to an autonomous iOS keyboard.
+/// Only reported to an already admitted editor, never a grant.
+enum KeyboardContactIssue implements Exception {
+  addContact,
+  reviewContacts,
+  chooseContacts,
+  checkStorage,
+}
+
+const keyboardContactLimit = 64;
+
+/// Builds the bounded contact snapshot handed to an autonomous keyboard.
 ///
 /// A freshly imported V3 contact has no local FS policy yet. Initializing the
 /// default Normal policy here lets the keyboard send its first readable message
@@ -56,7 +66,9 @@ Future<List<Map<String, Object?>>> prepareKeyboardCustodyContacts({
       'excludedHandshakeIds': policy.excludedHandshakeIds.toList(),
       'maximumRemoteDeviceId': policy.maximumRemoteDeviceId,
     });
-    if (rows.length > 64) return const [];
+    if (rows.length > keyboardContactLimit) {
+      throw KeyboardContactIssue.chooseContacts;
+    }
   }
   return rows;
 }

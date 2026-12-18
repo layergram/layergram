@@ -576,7 +576,7 @@ class MessagesRepositoryCore {
   }
 
   Stream<List<MessageRecord>> watchThread(String contactId,
-      {int limit = 50}) async* {
+      {int limit = 50}) {
     List<MessageRecord> getFiltered(List<MessageRecord> messages) {
       final thread = messages
           .where((m) => m.senderId == contactId || m.recipientId == contactId)
@@ -588,20 +588,36 @@ class MessagesRepositoryCore {
       return thread;
     }
 
-    final initial = await _serialized(() async {
-      await _ensureLoaded();
-      final hadPrunableMessages = _hasPrunableMessages();
-      _sortAndPrune();
-      if (hadPrunableMessages) {
-        await _persistAll();
+    // Subscribe in the same serialized operation that takes the snapshot.
+    // An async* yield before listen loses broadcasts while the chat is paused.
+    return Stream.multi((sink) {
+      StreamSubscription<List<MessageRecord>>? subscription;
+      var cancelled = false;
+      sink.onCancel = () async {
+        cancelled = true;
+        await subscription?.cancel();
+      };
+      void emit(List<MessageRecord> messages) {
+        if (!cancelled) sink.add(List.unmodifiable(getFiltered(messages)));
       }
-      return List<MessageRecord>.unmodifiable(_messages);
-    });
-    yield List<MessageRecord>.unmodifiable(getFiltered(initial));
 
-    await for (final messages in _controller.stream) {
-      yield List<MessageRecord>.unmodifiable(getFiltered(messages));
-    }
+      _serialized<void>(() async {
+        await _ensureLoaded();
+        if (cancelled) return;
+        if (_hasPrunableMessages()) {
+          _sortAndPrune();
+          await _persistAll();
+        }
+        if (cancelled) return;
+        subscription = _controller.stream.listen(emit,
+            onError: sink.addError, onDone: sink.close);
+        emit(_messages);
+      }).catchError((Object error, StackTrace stack) {
+        if (cancelled) return;
+        sink.addError(error, stack);
+        sink.close();
+      });
+    });
   }
 
   /// Strips persisted plaintext from all encrypted messages (§12.3).

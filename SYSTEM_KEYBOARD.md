@@ -72,10 +72,18 @@ method settings and select the Layergram keyboard.
 
 ### Encrypted photos from the system keyboard
 
-Confirm a saved V3 recipient with an empty text draft, then tap **Camera** or
-**Photos** next to their name. On Android this opens Layergram. On iOS, switch
-to Layergram when prompted. Unlock the app if necessary and check the name and
-fingerprint before continuing. Choose or capture the image, review the quality
+With an empty draft and an active session, tap **Photos** or **Camera** in the
+toolbar above the draft. If you have not selected a recipient, choose a saved
+V3 contact and confirm the fingerprint. The keyboard remembers your choice of
+photo source during selection. Canceling the picker discards that choice.
+
+Android requests that Layergram open directly. On iOS, **switch to Layergram
+yourself within 60 seconds** using the app switcher or Home Screen. Open the
+same edition as the keyboard (for example, Layergram Test). Apple restricts
+app launches from keyboards under [App Review Guideline 4.4.1](https://developer.apple.com/app-store/review/guidelines/#extensions).
+The keyboard never inserts a link in the host conversation or uses the
+clipboard for this handoff. Unlock Layergram if necessary and check the name
+and fingerprint before continuing. Choose or capture the image, review the quality
 and cover, then share the encrypted PNG using the system share sheet. Check the
 destination in the receiving app. An image is never inserted as text.
 
@@ -88,11 +96,10 @@ A draft must be sent or cleared before leaving the keyboard for a photo.
 
 ### Android composer
 
-The native Android surface uses the same compact composer as the iOS candidate:
-a contacts circle, a two-line local secret-message viewport with a caret and
-clear control, and a contextual paste/decrypt or locked-send circle. The
-recipient name and live V3 shield appear above it, without the fingerprint;
-the explicit confirmation still shows the fingerprint. Maximum status uses a
+Android and iOS place Contacts, the recipient, Photos, Camera and the contextual
+paste/decrypt or locked-send button above the two-line local draft. The draft
+has its own caret and clear control. The recipient name appears with the live
+V3 shield. Check the fingerprint in the explicit confirmation. Maximum status uses a
 gold rim. An unknown status never appears as active FS.
 
 The contact chooser filters names as the user types using the keyboard's own
@@ -214,9 +221,8 @@ and the app's dark-theme blue in dark mode, including Encrypt and Decrypt.
 Backspace matches Shift; the
 emoji key matches `123`. The
 input view requests only the height needed for its key rows, leaving more of the
-host app visible. A two-line local message field shares one row with circular
-Contacts and contextual action buttons. When the field is empty, the right
-button pastes and decrypts with the Layergram mark; once text is entered, it
+host app visible. The toolbar stays above the two-line local message field.
+When the field is empty, the right button pastes and decrypts. Once text is entered, it
 becomes a locked send icon for encrypting and inserting. An X inside the field
 clears the whole local message and restores the paste action. Tapping the field
 moves its local cursor without activating the host editor. The contact picker expands the keyboard view, supports scrolling
@@ -227,8 +233,8 @@ provides a globe below the keyboard; an in-keyboard switch key appears only if
 without detaching the bottom row. Choosing an emoji inserts it only into the
 local draft. Keys and commands request a haptic pulse on supported iPhones. A selected
 recipient's name stays visible above the draft without repeating the
-fingerprint after confirmation. Its small shield replaces the repeated person
-icon: orange means V3 FS is still negotiating, green means Normal FS active,
+fingerprint after confirmation. The shield indicates the security phase.
+Orange means V3 FS is still negotiating, green means Normal FS active,
 green with a gold rim means Maximum active, and red means recovery is needed.
 Maximum setup has an orange shield with a gold rim. If the FS phase is still
 unknown during contact confirmation, the name appears without a shield rather

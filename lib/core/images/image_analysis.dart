@@ -72,7 +72,9 @@ abstract final class ImageAnalysis {
         rgb: square.getBytes(order: img.ChannelOrder.rgb)
       );
     }
-    final mode = request.mode ?? CoverMode.exact;
+    // Classification controls framing only. An automatic cover must never
+    // silently switch to a lossless-only carrier.
+    final mode = request.mode ?? CoverMode.jpeg;
     final page = img.copyResize(src,
         width: src.width >= src.height ? side : null,
         height: src.height > src.width ? side : null,

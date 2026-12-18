@@ -819,10 +819,10 @@ class _LayergramAppState extends ConsumerState<LayergramApp>
             return;
           }
           await ImageTransfer.receive(ctx, ref, (sender) {
-            if (_mayStartExternalIngress()) {
-              _navKey.currentState?.push(
-                  MaterialPageRoute(builder: (_) => ChatView(contact: sender)));
-            }
+            if (!_mayStartExternalIngress()) return;
+            if (ChatViewState.refreshVisible(ref, sender.identityId)) return;
+            _navKey.currentState?.push(
+                MaterialPageRoute(builder: (_) => ChatView(contact: sender)));
           }, shared: true);
         case ExternalIngressKind.deepLink:
           await _handleIncomingLink(item.text);
