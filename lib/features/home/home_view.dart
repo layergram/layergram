@@ -14,6 +14,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +34,21 @@ import 'chat_view.dart';
 import 'home_controller.dart';
 import 'image_transfer.dart';
 import 'message_output_mode.dart';
+
+// One subscription per unlocked inbox. Rebuilding the list or changing
+// layout must not enqueue new full repository reads for every frame.
+final _inboxMessages = StreamProvider.autoDispose<List<MessageRecord>>((ref) {
+  ref.watch(identityReloadTokenProvider);
+  ref.watch(effectiveKeyTagProvider);
+  if (ref.watch(appNeedsUnlockProvider)) return Stream.value(const []);
+  return ref.watch(messagesRepositoryProvider).watchAll();
+});
+
+final _inboxContacts = StreamProvider.autoDispose<List<RemoteIdentity>>((ref) {
+  ref.watch(identityReloadTokenProvider);
+  if (ref.watch(appNeedsUnlockProvider)) return Stream.value(const []);
+  return ref.watch(identitiesRepositoryProvider).watchRemote();
+});
 
 class _GlobalChatHit {
   const _GlobalChatHit({
@@ -569,6 +585,14 @@ class _HomeViewState extends ConsumerState<HomeView> {
     Localizations.maybeLocaleOf(context);
 
     final selectedFolderId = ref.watch(selectedChatFolderIdProvider);
+    final previewScope = (
+      ref.watch(effectiveKeyTagProvider),
+      ref.watch(activeIdentityIdProvider),
+      ref.watch(identityReloadTokenProvider),
+      ref.watch(appLockRequestTokenProvider),
+      ref.watch(appNeedsUnlockProvider),
+      selectedFolderId,
+    );
     final chatsInFolderAsync = selectedFolderId == kAllChatsFolderId
         ? const AsyncValue.data(<String>{})
         : ref.watch(chatIdsInFolderProvider(selectedFolderId));
@@ -633,10 +657,17 @@ class _HomeViewState extends ConsumerState<HomeView> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: appBar,
-      body: StreamBuilder<List<RemoteIdentity>>(
-        stream: ref.read(identitiesRepositoryProvider).watchRemote(),
-        builder: (context, contactsSnapshot) {
-          final allContacts = contactsSnapshot.data ?? const <RemoteIdentity>[];
+      body: Consumer(
+        builder: (context, inboxRef, _) {
+          if (inboxRef.watch(appNeedsUnlockProvider)) {
+            _contacts = const [];
+            return const SizedBox.shrink();
+          }
+          final contactsSnapshot = inboxRef.watch(_inboxContacts).asData;
+          final messagesSnapshot = inboxRef.watch(_inboxMessages).asData;
+          final allContacts =
+              contactsSnapshot?.value ?? const <RemoteIdentity>[];
+          final contactsById = {for (final c in allContacts) c.identityId: c};
           // Cache contacts for modal/new chat usage.
           _contacts = allContacts;
           final query = _searchCtrl.text.trim().toLowerCase();
@@ -713,17 +744,17 @@ class _HomeViewState extends ConsumerState<HomeView> {
             });
           }
 
-          Widget contactsPane() => inbox(StreamBuilder<List<MessageRecord>>(
-                stream: ref.read(messagesRepositoryProvider).watchAll(),
-                builder: (context, messagesSnapshot) {
+          Widget contactsPane() => inbox(Builder(
+                builder: (context) {
                   if (isFolderLoading) {
                     return const Center(child: CircularProgressIndicator());
                   }
 
-                  final allMessages = messagesSnapshot.data ?? [];
+                  final allMessages =
+                      messagesSnapshot?.value ?? const <MessageRecord>[];
                   final effectiveTag = ref.watch(effectiveKeyTagProvider);
                   final keyFilteredMessages = allMessages.where((m) {
-                    if (effectiveTag == null) return true;
+                    if (effectiveTag == null) return !m.isV3Encrypted;
                     return m.keyTag == effectiveTag;
                   });
                   final visibleMessages = allowedPeerIds == null
@@ -807,7 +838,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
                   // Only perform auto-selection/deselection if both streams have delivered their first event.
                   // Otherwise, during layout transitions, the empty initial state would incorrectly unmount the active chat.
                   final hasDataToFilter =
-                      messagesSnapshot.hasData && contactsSnapshot.hasData;
+                      messagesSnapshot != null && contactsSnapshot != null;
 
                   if (hasDataToFilter &&
                       _selectedContact != null &&
@@ -875,6 +906,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
                       final isSelected =
                           selectedContact?.identityId == c.identityId;
                       return _conversation(
+                        previewScope: previewScope,
                         contact: c,
                         peerId: c.identityId,
                         messages: messagesByPeer[c.identityId] ?? [],
@@ -959,17 +991,17 @@ class _HomeViewState extends ConsumerState<HomeView> {
           }
 
           if (isNarrow) {
-            return inbox(StreamBuilder<List<MessageRecord>>(
-              stream: ref.read(messagesRepositoryProvider).watchAll(),
-              builder: (context, messagesSnapshot) {
+            return inbox(Builder(
+              builder: (context) {
                 if (isFolderLoading) {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                final allMessages = messagesSnapshot.data ?? [];
+                final allMessages =
+                    messagesSnapshot?.value ?? const <MessageRecord>[];
                 final effectiveTagN = ref.watch(effectiveKeyTagProvider);
                 final keyFilteredMessagesN = allMessages.where((m) {
-                  if (effectiveTagN == null) return true;
+                  if (effectiveTagN == null) return !m.isV3Encrypted;
                   return m.keyTag == effectiveTagN;
                 });
                 final visibleMessages = allowedPeerIds == null
@@ -1014,11 +1046,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
                       !allowedPeerIds.contains(peerId)) {
                     return false;
                   }
-                  final contact =
-                      allContacts.cast<RemoteIdentity?>().firstWhere(
-                            (c) => c?.identityId == peerId,
-                            orElse: () => null,
-                          );
+                  final contact = contactsById[peerId];
                   final name = contact?.displayName.toLowerCase() ??
                       peerId.toLowerCase();
                   return query.isEmpty ||
@@ -1055,12 +1083,9 @@ class _HomeViewState extends ConsumerState<HomeView> {
                     final peerId = filtered[index];
                     final isPinned = pinnedByChatId.containsKey(peerId);
                     final contactMessages = messagesByPeerN[peerId] ?? [];
-                    final contact =
-                        allContacts.cast<RemoteIdentity?>().firstWhere(
-                              (c) => c?.identityId == peerId,
-                              orElse: () => null,
-                            );
+                    final contact = contactsById[peerId];
                     return _conversation(
+                      previewScope: previewScope,
                       contact: contact,
                       peerId: peerId,
                       messages: contactMessages,
@@ -1139,6 +1164,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
   }
 
   Widget _conversation({
+    required Object previewScope,
     required RemoteIdentity? contact,
     required String peerId,
     required List<MessageRecord> messages,
@@ -1190,16 +1216,11 @@ class _HomeViewState extends ConsumerState<HomeView> {
                             : name.characters.first.toUpperCase())),
                     const SizedBox(width: 12),
                     Expanded(
-                        child: FutureBuilder<DecryptedMessagePreview?>(
-                      future:
-                          contact == null || messages.isEmpty || !showPreview
-                              ? null
-                              : ref
-                                  .read(homeControllerProvider)
-                                  .getLastDecryptableMessagePreview(
-                                      messages: messages, contact: contact),
-                      builder: (context, snap) {
-                        final preview = showPreview ? snap.data : null;
+                        child: _InboxPreview(
+                      key: ValueKey((peerId, showPreview, previewScope)),
+                      contact: showPreview ? contact : null,
+                      messages: messages,
+                      builder: (context, preview) {
                         final time = preview?.timestamp ?? timestamp ?? 0;
                         return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1229,7 +1250,7 @@ class _HomeViewState extends ConsumerState<HomeView> {
                                   if (preview != null)
                                     Expanded(
                                         flex: 2,
-                                        child: Text(preview.text,
+                                        child: Text(preview.chatListText,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: theme.textTheme.bodyMedium
@@ -1542,5 +1563,64 @@ class _HomeViewState extends ConsumerState<HomeView> {
     final prefix = start > 0 ? '…' : '';
     final suffix = end < text.length ? '…' : '';
     return '$prefix${text.substring(start, end)}$suffix';
+  }
+}
+
+// Keep only the existing tile's future. No new persistent image flags, keys,
+// message bodies or cross-session plaintext cache.
+class _InboxPreview extends ConsumerStatefulWidget {
+  const _InboxPreview(
+      {super.key,
+      required this.messages,
+      required this.contact,
+      required this.builder});
+  final List<MessageRecord> messages;
+  final RemoteIdentity? contact;
+  final Widget Function(BuildContext, DecryptedMessagePreview?) builder;
+  @override
+  ConsumerState<_InboxPreview> createState() => _InboxPreviewState();
+}
+
+class _InboxPreviewState extends ConsumerState<_InboxPreview> {
+  Future<DecryptedMessagePreview?>? _pending;
+  DecryptedMessagePreview? _icon;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(_InboxPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.contact != oldWidget.contact ||
+        !listEquals(widget.messages, oldWidget.messages)) {
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    _pending = null;
+    _icon = null;
+    final peer = widget.contact;
+    if (peer == null || widget.messages.isEmpty) return;
+    _icon = DecryptedMessagePreview.projectedImage(
+        widget.messages.first, ref.read(effectiveKeyTagProvider));
+    if (_icon == null) {
+      _pending = ref
+          .read(homeControllerProvider)
+          .getLastDecryptableMessagePreview(
+              messages: widget.messages, contact: peer);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_pending == null) return widget.builder(context, _icon);
+    return FutureBuilder<DecryptedMessagePreview?>(
+        key: ObjectKey(_pending),
+        future: _pending,
+        builder: (context, snapshot) => widget.builder(context, snapshot.data));
   }
 }

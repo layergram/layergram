@@ -61,12 +61,19 @@ void main() {
   });
   test('Compact photo can travel in a document without cropping', () {
     final cover = ImageAnalysis.prepareCover((bytes: scan, mode: null));
-    expect(cover.mode, CoverMode.exact);
-    expect(cover.rgb.first, 255);
-    expect(cover.rgb.last, 255);
+    expect(cover.mode, CoverMode.jpeg);
+    expect(cover.rgb.first, 239);
+    expect(cover.rgb.last, 239);
     final png = PhotoCover.render(
         (sealed: 'sealed-photo', mode: cover.mode, rgb: cover.rgb));
     expect(FullImage.read(png), (sealed: 'sealed-photo', body: null));
+    final compressed = img.encodeJpg(img.decodePng(png)!,
+        quality: 75, chroma: img.JpegChroma.yuv420);
+    expect(FullImage.read(compressed).sealed, 'sealed-photo');
+    final exact =
+        ImageAnalysis.prepareCover((bytes: scan, mode: CoverMode.exact));
+    expect(exact.mode, CoverMode.exact);
+    expect(exact.rgb.first, 255);
     expect(ImageAnalysis.prepareCover((bytes: lake, mode: null)).mode,
         CoverMode.jpeg);
     expect(FullImage.read(ImageCarrier.render('legacy')).sealed, 'legacy');

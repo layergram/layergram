@@ -102,8 +102,8 @@ void main() {
     ]) {
       expect(ui, isNot(contains(forbidden)), reason: forbidden);
     }
-    // The extension reads exactly one shared, non-secret screen-protection
-    // preference. Identity, messages and session state stay outside defaults.
+    // One shared suite for the screen-protection and setup booleans only.
+    // Identity, messages and session state stay outside defaults.
     final productionUi = ui.replaceAll(
       RegExp(r'#if LAYERGRAM_KEYBOARD_TRACE\b[\s\S]*?#endif'),
       '',
@@ -116,6 +116,13 @@ void main() {
     expect(fixtureReads.single.group(0),
         contains('stringArray(forKey: "fixtureHostStages")'));
     expect(ui, contains('Self.screenProtectionPreferenceKey'));
+    expect(productionUi,
+        contains('KeyboardSetupHint.needsSetup(in: keyboardPreferences)'));
+    final hint = File(
+            'ios/SystemKeyboardCore/Sources/SystemKeyboardCore/KeyboardSetupHint.swift')
+        .readAsStringSync();
+    expect(hint, contains('defaults.set(!configured, forKey: key)'));
+    expect(RegExp(r'\.set\(').allMatches(hint).length, 1);
     expect(ui, contains('hasFullAccess'));
     expect(ui, contains('documentIdentifier'));
     expect(ui, contains('MailboxClient'));
@@ -167,7 +174,8 @@ void main() {
     expect(ticket, contains('expires <= created + Self.lifetimeMillis'));
     expect(ticket, contains('revocableDeadlineMillis: Int64 = Int64.max'));
     expect(ticket, contains('"v": 2'));
-    expect(keyboard, contains('KeyboardBiometricResumeTicket.revocableDeadlineMillis'));
+    expect(keyboard,
+        contains('KeyboardBiometricResumeTicket.revocableDeadlineMillis'));
     expect(host, contains('KeyboardBiometricResumeStore.remove'));
     expect(keyboard, contains('KeyboardBiometricResumeTicket('));
     expect(keyboard, contains('lastClosureWasIdle'));

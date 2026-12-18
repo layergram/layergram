@@ -662,6 +662,8 @@ final identityRemovalInProgressProvider = StateProvider<bool>((_) => false);
 /// runtime.
 final v3ApplicationSessionRuntimeProvider =
     FutureProvider<V3ApplicationSessionRuntime?>((ref) async {
+  var invalidated = false;
+  ref.onDispose(() => invalidated = true);
   _traceKeyboardRuntimeStage('runtimeProviderBegin');
   if (ref.watch(identityRemovalInProgressProvider)) return null;
   if (!ref.watch(protocolV3MessagingEnabledProvider)) return null;
@@ -731,6 +733,17 @@ final v3ApplicationSessionRuntimeProvider =
   _traceKeyboardRuntimeStage('runtimeHistoryLeaseStart');
   final projectionLease = await projectionRepository?.acquireContextLease();
   _traceKeyboardRuntimeStage('runtimeHistoryLeaseReady');
+  // Let the already authenticated repository update reach the screen
+  // before synchronous identity derivation occupies the UI isolate. A
+  // background keyboard request must never wait indefinitely for vsync.
+  if (projectionLease != null && AppPlatform.isAndroid) {
+    final binding = WidgetsBinding.instance;
+    if (binding.lifecycleState == AppLifecycleState.resumed) {
+      await binding.endOfFrame.timeout(const Duration(milliseconds: 120),
+          onTimeout: () {});
+    }
+  }
+  if (invalidated) return null;
   _traceKeyboardRuntimeStage('runtimeOwnerOpenStart');
   final runtime = await owner.open(
     recoveryIdentity: local,

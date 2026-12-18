@@ -59,6 +59,7 @@ final class PrivatePhotoCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .black
+    view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(zoom(_:))))
     preview.videoGravity = .resizeAspect
     view.layer.addSublayer(preview)
     if scan {
@@ -135,6 +136,31 @@ final class PrivatePhotoCamera: UIViewController, AVCapturePhotoCaptureDelegate,
 
   private func device(_ position: AVCaptureDevice.Position) -> AVCaptureDevice? {
     AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
+  }
+
+  @objc private func zoom(_ gesture: UIPinchGestureRecognizer) {
+    guard gesture.state == .began || gesture.state == .changed else { return }
+    let factor = gesture.scale
+    gesture.scale = 1
+    guard gesture.state == .changed, completion != nil, shutter.isEnabled,
+          preview.frame.contains(gesture.location(in: view)) else { return }
+    guard factor.isFinite, factor > 0, factor != 1 else { return }
+    queue.async { [weak self] in
+      guard let self, self.session.isRunning,
+            let input = self.session.inputs.first as? AVCaptureDeviceInput else { return }
+      let camera = input.device
+      do {
+        try camera.lockForConfiguration()
+        defer { camera.unlockForConfiguration() }
+        let lower = camera.minAvailableVideoZoomFactor
+        let upper = min(camera.maxAvailableVideoZoomFactor, 8)
+        guard lower <= upper else { return }
+        let next = min(upper, max(lower, camera.videoZoomFactor * factor))
+        if next != camera.videoZoomFactor { camera.videoZoomFactor = next }
+      } catch {
+        // A busy camera can still capture at the previous zoom.
+      }
+    }
   }
 
   @objc private func switchCamera() {

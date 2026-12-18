@@ -117,6 +117,53 @@ void main() {
     expect(find.text('Protect your private key'), findsOneWidget);
   }
 
+  Future<void> submitRestore(
+      WidgetTester tester, String phrase, List<Override> overrides) async {
+    await pumpOnboarding(tester, const Size(390, 844), overrides: overrides);
+    await tester.tap(find.text('Restore identity'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Alice');
+    await tester.enterText(find.byType(TextField).last, phrase);
+    await tester.ensureVisible(find.byType(Checkbox));
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Restore now'));
+    await tester.tap(find.text('Restore now'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('restore reports the word count for an invalid checksum',
+      (tester) async {
+    final storage = _InMemorySecureStorageService();
+    await submitRestore(tester, List.filled(24, 'abandon').join(' '),
+        [secureStorageProvider.overrideWithValue(storage)]);
+    expect(find.textContaining('You entered 24 words.'), findsOneWidget);
+    expect(await storage.read(LocalIdentityVault.storageKey), isNull);
+  });
+
+  testWidgets('a blocked keyboard recovery is not a phrase error',
+      (tester) async {
+    final storage = _InMemorySecureStorageService();
+    await submitRestore(tester, _testMnemonic, [
+      secureStorageProvider.overrideWithValue(storage),
+      systemKeyboardRecoverBeforeContextChangeProvider.overrideWithValue(
+        () async => throw StateError('internal detail'),
+      ),
+    ]);
+    expect(find.textContaining('verify the keyboard state'), findsOneWidget);
+    expect(find.textContaining('internal detail'), findsNothing);
+    expect(await storage.read(LocalIdentityVault.storageKey), isNull);
+  });
+
+  testWidgets('restore accepts multiline 24-word input', (tester) async {
+    final storage = _InMemorySecureStorageService();
+    final phrase = SeedService().generateMnemonic();
+    await submitRestore(tester, phrase.replaceAll(' ', '  \n'),
+        [secureStorageProvider.overrideWithValue(storage)]);
+    final restored = await LocalIdentityVault(secureStorage: storage).read();
+    expect(restored?.mnemonic, phrase);
+  });
+
   testWidgets('restore survives rotation and a short keyboard viewport',
       (tester) async {
     await pumpOnboarding(tester, const Size(466, 678));

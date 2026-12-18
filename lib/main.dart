@@ -68,6 +68,13 @@ Future<void> _prepareStorage() async {
   if (AppPlatform.isIOS) {
     await const MethodChannel('layergram/local_storage')
         .invokeMethod<void>('excludeFromBackup');
+    await IosInstallationBoundary.isolateKeyboardOrphanIfEmpty(
+      secureStorage: secureStorage,
+      isolate: () async {
+        await const MethodChannel('layergram/keyboard_custody')
+            .invokeMethod<void>('isolateOrphanForEmptyInstall');
+      },
+    );
   }
   final localIdentityVault = LocalIdentityVault(secureStorage: secureStorage);
   final localStorageSecurity = LocalStorageSecurityService(

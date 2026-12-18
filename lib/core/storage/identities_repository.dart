@@ -87,11 +87,17 @@ class IdentitiesRepository {
     await _loadFuture;
   }
 
+  // An unreadable contact record must never look like an empty address book.
+  bool _contactReadIncomplete = false;
+  bool get contactReadIncomplete => _contactReadIncomplete;
+
   Future<void> _reloadFromBox() async {
+    _contactReadIncomplete = false;
     _remote.clear();
     if (!_hasScope) return;
     final raw = _box.get(_storageKey);
     if (raw == null) return;
+    _contactReadIncomplete = true;
     final persisted = Map<dynamic, dynamic>.from(raw);
     final encryptedRecord = persisted['encryptedRecord'] as String?;
     final key = _encryptionKey;
@@ -105,12 +111,18 @@ class IdentitiesRepository {
 
     final items = decoded['items'];
     if (items is! List) return;
+    _contactReadIncomplete = false;
     for (final item in items) {
-      if (item is! Map) continue;
+      if (item is! Map) {
+        _contactReadIncomplete = true;
+        continue;
+      }
       try {
         final identity = RemoteIdentity.fromMap(item);
         _remote[identity.identityId] = identity;
-      } catch (_) {}
+      } catch (_) {
+        _contactReadIncomplete = true;
+      }
     }
   }
 
@@ -205,6 +217,7 @@ class IdentitiesRepository {
       _serialized(() async {
         await _ensureLoaded();
         _remote.clear();
+        _contactReadIncomplete = false;
         if (_hasScope) {
           await _box.delete(_storageKey);
         }
@@ -217,6 +230,7 @@ class IdentitiesRepository {
         await _box.delete('r|$normalized');
         if (_scopeToken == normalized) {
           _remote.clear();
+          _contactReadIncomplete = false;
           _controller.add(_visibleRemote());
         }
       });

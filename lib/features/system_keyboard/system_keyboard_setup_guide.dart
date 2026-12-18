@@ -4,6 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../utils/app_platform.dart';
 import 'system_keyboard_app_service.dart';
 
+const iosKeyboardName = String.fromEnvironment(
+  'LAYERGRAM_IOS_KEYBOARD_NAME',
+  defaultValue: 'Layergram',
+);
+
 /// Available after onboarding and from Settings. iOS can open only the app's
 /// Settings page through the public URL; the keyboard list is reached manually.
 class SystemKeyboardSetupGuide extends ConsumerWidget {
@@ -25,21 +30,21 @@ class SystemKeyboardSetupGuide extends ConsumerWidget {
     final steps = ios
         ? <String>[
             copy(
-                'In Layergram, attiva Tastiera di sistema nelle Impostazioni di sicurezza.',
-                'En Layergram, activa Teclado del sistema en Ajustes de seguridad.',
-                'In Layergram, enable System keyboard in Security settings.'),
+                'In $iosKeyboardName, attiva Tastiera di sistema nelle Impostazioni di sicurezza.',
+                'En $iosKeyboardName, activa Teclado del sistema en Ajustes de seguridad.',
+                'In $iosKeyboardName, enable System keyboard in Security settings.'),
             copy(
-                'Su iPhone apri Impostazioni → Generali → Tastiera → Tastiere → Aggiungi nuova tastiera → Layergram.',
-                'En el iPhone, abre Ajustes → General → Teclado → Teclados → Añadir nuevo teclado → Layergram.',
-                'On iPhone, open Settings → General → Keyboard → Keyboards → Add New Keyboard → Layergram.'),
+                'Su iPhone apri Impostazioni → Generali → Tastiera → Tastiere → Aggiungi nuova tastiera → $iosKeyboardName.',
+                'En el iPhone, abre Ajustes → General → Teclado → Teclados → Añadir nuevo teclado → $iosKeyboardName.',
+                'On iPhone, open Settings → General → Keyboard → Keyboards → Add New Keyboard → $iosKeyboardName.'),
             copy(
-                'Tocca Layergram nell’elenco e abilita Accesso completo. Serve per condividere in sicurezza lo stato cifrato con l’app.',
-                'Toca Layergram en la lista y activa Permitir acceso total. Es necesario para compartir el estado cifrado con la app.',
-                'Tap Layergram in the list and enable Allow Full Access. This lets the keyboard share encrypted state with the app.'),
+                'Tocca $iosKeyboardName nell’elenco e abilita Accesso completo. Serve per condividere in sicurezza lo stato cifrato con l’app.',
+                'Toca $iosKeyboardName en la lista y activa Permitir acceso total. Es necesario para compartir el estado cifrado con la app.',
+                'Tap $iosKeyboardName in the list and enable Allow Full Access. This lets the keyboard share encrypted state with the app.'),
             copy(
-                'Torna in Layergram e sbloccalo. Nell’app di messaggistica usa il globo per scegliere la tastiera Layergram.',
-                'Vuelve a Layergram y desbloquéalo. En la app de mensajería, usa el globo para elegir el teclado Layergram.',
-                'Return to Layergram and unlock it. In a messaging app, use the globe to select the Layergram keyboard.'),
+                'Torna in $iosKeyboardName e sbloccalo. Nell’app di messaggistica tieni premuto il globo per scegliere la tastiera $iosKeyboardName.',
+                'Vuelve a $iosKeyboardName y desbloquéalo. En la app de mensajería, mantén pulsado el globo para elegir el teclado $iosKeyboardName.',
+                'Return to $iosKeyboardName and unlock it. In a messaging app, hold the globe key to select the $iosKeyboardName keyboard.'),
           ]
         : <String>[
             copy(

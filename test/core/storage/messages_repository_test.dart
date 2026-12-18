@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -453,6 +454,24 @@ void main() {
       final after = Map<dynamic, dynamic>.from(box.get(recordKey)!);
       expect(after['encryptedRecord'], before['encryptedRecord']);
       repo.dispose();
+    });
+
+    test('thread retains sent photo when a reply arrives during initial snapshot', () async {
+      final repo = MessagesRepository();
+      addTearDown(repo.dispose);
+      await initRepo(repo, scopeToken: 'photo-thread', storageKey: await deriveStorageKey('orig'));
+      const sent = MessageRecord(id: 'sent', senderId: 'me', recipientId: 'contact',
+          direction: 'outgoing', timestamp: 111, imageDigest: 'a', imageBody: 'one', keyTag: 'orig');
+      const reply = MessageRecord(id: 'reply', senderId: 'contact', recipientId: 'me',
+          direction: 'incoming', timestamp: 112, imageDigest: 'b', imageBody: 'two', keyTag: 'orig');
+      await repo.add(sent);
+      final updates = StreamIterator(repo.watchThread('contact'));
+      addTearDown(updates.cancel);
+      expect(await updates.moveNext(), isTrue);
+      expect(updates.current, [sent]);
+      await repo.add(reply);
+      expect(await updates.moveNext().timeout(const Duration(seconds: 2)), isTrue);
+      expect(updates.current, [reply, sent]);
     });
 
     test('watchThread does not rewrite storage when there is nothing to prune',

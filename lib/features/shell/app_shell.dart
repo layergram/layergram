@@ -456,7 +456,9 @@ class _NavigationSurface extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(30),
-        boxShadow: [
+        // UIKit supplies the native glass shadow. A Flutter shadow would
+        // also paint behind the transparent center of the material.
+        boxShadow: native ? null : [
           BoxShadow(
               color: colors.shadow.withValues(alpha: dark ? .18 : .07),
               blurRadius: 18,

@@ -31,6 +31,23 @@ V3SessionEligibilityPolicy _policy({String? maximumDevice}) =>
     );
 
 void main() {
+  test('64 eligible contacts fit, overflow never silently truncates', () async {
+    Future<List<Map<String, Object?>>> prepare(int count) =>
+        prepareKeyboardCustodyContacts(
+          contacts: List.generate(
+              count,
+              (i) => V3IdentityAdapter.toRemoteIdentity(
+                  _identity('Example', i + 1))),
+          modeFor: (_) => FsSecurityMode.advanced,
+          policyFor: (_) => _policy(),
+          initializeNormalPolicy: (_) async => _policy(),
+          admitted: () => true,
+        );
+    expect(await prepare(64), hasLength(64));
+    await expectLater(
+        prepare(65), throwsA(KeyboardContactIssue.chooseContacts));
+  });
+
   test('fresh unverified V3 contact enters autonomous Normal keyboard',
       () async {
     final alice = _identity('Mac', 1);

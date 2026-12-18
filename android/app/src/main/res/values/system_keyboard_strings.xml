@@ -65,4 +65,8 @@
     <string name="sk_take_photo">Take encrypted photo</string>
     <string name="sk_choose_photo">Choose photo to encrypt</string>
     <string name="sk_finish_text">Finish your text first</string>
+    <string name="sk_add_contact">Add a contact in Layergram</string>
+    <string name="sk_review_contacts">Check V3 contacts in Layergram</string>
+    <string name="sk_choose_contacts">Choose contacts in Layergram → Security</string>
+    <string name="sk_check_storage">Can’t read contacts. Check Layergram</string>
 </resources>

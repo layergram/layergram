@@ -23,6 +23,16 @@ import '../storage/local_identity_vault.dart';
 import 'models.dart';
 import 'seed_service.dart';
 
+class InvalidRecoveryPhrase extends ArgumentError {
+  InvalidRecoveryPhrase(this.wordCount) : super('Invalid mnemonic');
+
+  final int wordCount;
+}
+
+class IdentityChangeBlocked implements Exception {
+  const IdentityChangeBlocked();
+}
+
 class IdentityManager {
   IdentityManager({
     required SeedService seedService,
@@ -56,11 +66,16 @@ class IdentityManager {
     IdentityDerivationVersion derivationVersion =
         SeedService.preferredIdentityDerivationVersion,
   }) async {
-    if (!_seedService.validateMnemonic(mnemonic)) {
-      throw ArgumentError('Invalid mnemonic');
+    // Canonicalize at the input boundary only. Validation, key derivation
+    // and storage must all use exactly the same sequence of words.
+    final normalized =
+        mnemonic.toLowerCase().replaceAll(RegExp(r'[\s\u200B]+'), ' ').trim();
+    if (!_seedService.validateMnemonic(normalized)) {
+      throw InvalidRecoveryPhrase(
+          normalized.isEmpty ? 0 : normalized.split(' ').length);
     }
     return _persistFromMnemonic(
-      mnemonic,
+      normalized,
       displayName: displayName,
       derivationVersion: derivationVersion,
     );
@@ -130,7 +145,11 @@ class IdentityManager {
     String? displayName,
     required IdentityDerivationVersion derivationVersion,
   }) async {
-    await _beforeIdentityMutation?.call();
+    try {
+      await _beforeIdentityMutation?.call();
+    } catch (_) {
+      throw const IdentityChangeBlocked();
+    }
     final publicKey =
         await _withIdentityKey(mnemonic, derivationVersion, _publicFromPrivate);
     final hash = sha256.convert(publicKey).bytes;

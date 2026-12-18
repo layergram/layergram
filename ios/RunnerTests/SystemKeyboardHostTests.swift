@@ -332,7 +332,8 @@ final class SystemKeyboardHostTests: XCTestCase {
     let (host, messenger, mailbox, defaults) = try fixture()
     defer { host.disconnect() }
     let group = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "KeyboardAppGroupId") as? String)
-    let storage = try MailboxStorage(appGroupIdentifier: group, directoryName: XCTUnwrap(defaults.string(forKey: "testCustodyDirectory")))
+    let directory = try XCTUnwrap(defaults.string(forKey: "testCustodyDirectory"))
+    let storage = try MailboxStorage(appGroupIdentifier: group, directoryName: directory)
     if try messenger.call("hasPending", channel: "layergram/keyboard_custody") as? Bool == true {
       throw XCTSkip("Recover the previous keyboard session before this synthetic custody test")
     }
@@ -342,7 +343,7 @@ final class SystemKeyboardHostTests: XCTestCase {
     let args: [String: Any] = ["epoch": FlutterStandardTypedData(bytes: epoch),
                                "key": FlutterStandardTypedData(bytes: key)]
     let store = try KeyboardCustodyStore(storage: storage, epoch: epoch, key: key,
-        mirror: KeyboardKeychainCustodyMirror(group: group, epoch: epoch))
+        mirror: KeyboardKeychainCustodyMirror(group: group, epoch: epoch, account: directory))
     defer {
       if let recovered = try? store.reclaimForApp() { try? store.removeAfterImport(expectedRevision: recovered.revision) }
       store.close()

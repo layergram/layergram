@@ -9,6 +9,7 @@ import 'package:layergram/core/crypto/identity_manager.dart';
 import 'package:layergram/core/crypto/models.dart';
 import 'package:layergram/core/crypto/seed_service.dart';
 import 'package:layergram/core/crypto/sealed_map_cipher.dart';
+import 'package:layergram/core/storage/ios_installation_boundary.dart';
 import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/local_identity_vault.dart';
 import 'package:layergram/core/storage/local_storage_security_service.dart';
@@ -86,7 +87,74 @@ void main() {
     );
   });
 
+  group('iOS keyboard mirror after reinstall', () {
+    Future<void> checkEmpty(Future<void> Function() isolate) =>
+        IosInstallationBoundary.isolateKeyboardOrphanIfEmpty(
+            secureStorage: secureStorage, isolate: isolate);
+
+    test('an empty install can restore and later launches preserve custody',
+        () async {
+      var pending = true;
+      final guarded = IdentityManager(
+        seedService: seedService,
+        localIdentityVault: vault,
+        beforeIdentityMutation: () async {
+          if (pending) throw StateError('Identity required for recovery');
+        },
+      );
+      final phrase = seedService.generateMnemonic();
+      await expectLater(guarded.restoreIdentityFromMnemonic(phrase),
+          throwsA(isA<IdentityChangeBlocked>()));
+      await checkEmpty(() async {
+        pending = false;
+      });
+      await guarded.restoreIdentityFromMnemonic(phrase);
+      await checkEmpty(() async => fail('Existing identity must be preserved'));
+      expect((await vault.read())?.mnemonic, phrase);
+    });
+
+    test('malformed identity and any private data prevent isolation', () async {
+      Future<void> unexpected() async => fail('Not an empty installation');
+      await secureStorage.write(LocalIdentityVault.storageKey, 'invalid');
+      await checkEmpty(unexpected);
+      await secureStorage.delete(LocalIdentityVault.storageKey);
+      for (final name in [
+        LocalDatabase.messagesBoxName,
+        LocalDatabase.identitiesBoxName,
+        LocalDatabase.chatMetaBoxName
+      ]) {
+        final box = Hive.box<Map>(name);
+        await box.put('record', {'encryptedRecord': 'existing'});
+        await checkEmpty(unexpected);
+        await box.clear();
+      }
+      await expectLater(checkEmpty(() async => throw StateError('unavailable')),
+          throwsStateError);
+    });
+  });
+
   group('IdentityManager', () {
+    test('24 words with mobile separators restore the same identity', () async {
+      final original = await manager.createNewIdentity();
+      final words = original.mnemonic.split(' ');
+      expect(words, hasLength(24));
+      final input = '  ${words.take(12).join("  ")}\r\n'
+          '${words.skip(12).join("\u00a0\t")}\n';
+      final restored =
+          await manager.restoreIdentityFromMnemonic(input.toUpperCase());
+      expect(restored.identityId, original.identityId);
+      expect((await vault.read())?.mnemonic, original.mnemonic);
+    });
+
+    test('wrong 24-word checksum never replaces the existing identity',
+        () async {
+      final original = await manager.createNewIdentity();
+      final invalid = List.filled(24, 'abandon').join(' ');
+      await expectLater(
+          manager.restoreIdentityFromMnemonic(invalid), throwsArgumentError);
+      expect((await vault.read())?.identityId, original.identityId);
+    });
+
     test(
         'creates a new identity in the secure vault and derives the private key on demand',
         () async {

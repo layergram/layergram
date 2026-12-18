@@ -1,6 +1,6 @@
-import 'dart:typed_data';
-
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:layergram/core/crypto/models.dart';
@@ -18,12 +18,16 @@ const sender = RemoteIdentity(
     displayName: 'Ada');
 
 class _Receiver extends Fake implements HomeController {
+  Completer<void>? wait;
+  final started = Completer<void>();
   Uint8List? attachment;
   final received = <String>[];
   @override
   Future<DecodeOutcome?> receiveImage(String carrier, RemoteIdentity? contact,
       {Uint8List? body}) async {
     received.add(carrier);
+    if (!started.isCompleted) started.complete();
+    if (wait != null) await wait!.future;
     attachment = body;
     return DecodeOutcome.success(
         const PlaintextPayload(
@@ -34,6 +38,88 @@ class _Receiver extends Fake implements HomeController {
 }
 
 void main() {
+  for (final scenario in ['slow', 'lock', 'relock', 'navigation']) {
+    testWidgets('shared image waits for authenticated delivery: $scenario',
+        (tester) async {
+      final receiver = (await tester
+          .runAsync(() async => _Receiver()..wait = Completer<void>()))!;
+      final opened = <RemoteIdentity>[];
+      final png = ImageCarrier.render('slow');
+      final key = GlobalKey<NavigatorState>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(ImageTransfer.channel, (_) async => png);
+      late WidgetRef appRef;
+      await tester.pumpWidget(ProviderScope(
+        overrides: [homeControllerProvider.overrideWithValue(receiver)],
+        child: Consumer(builder: (_, ref, child) {
+          appRef = ref;
+          return MaterialApp(navigatorKey: key, home: const Scaffold());
+        }),
+      ));
+      late Future<bool> finished;
+      await tester.runAsync(() async {
+        finished = ImageTransfer.receive(key.currentContext!, appRef, (peer) {
+          if (scenario == 'navigation') throw StateError('route unavailable');
+          opened.add(peer);
+          key.currentState!.push(MaterialPageRoute(
+              builder: (_) => Scaffold(body: Text(peer.displayName))));
+        }, shared: true);
+        await receiver.started.future.timeout(const Duration(seconds: 10));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+      expect(find.text('Decrypting image…'), findsOneWidget);
+      expect(find.text('Ada'), findsNothing);
+      expect(opened, isEmpty);
+      if (scenario == 'lock' || scenario == 'relock') {
+        appRef.read(appNeedsUnlockProvider.notifier).state = true;
+        await tester.pump();
+        expect(find.text('Decrypting image…'), findsNothing);
+        if (scenario == 'relock') {
+          appRef.read(appNeedsUnlockProvider.notifier).state = false;
+        }
+      }
+      await tester.runAsync(() async {
+        receiver.wait!.complete();
+        expect(await finished, isTrue);
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Decrypting image…'), findsNothing);
+      expect(find.textContaining('original PNG'), findsNothing);
+      expect(opened, scenario == 'slow' ? [sender] : isEmpty);
+      expect(
+          find.text('Ada'), scenario == 'slow' ? findsOneWidget : findsNothing);
+      if (scenario == 'navigation') {
+        expect(find.textContaining('Image received'), findsOneWidget);
+      }
+    });
+  }
+
+  testWidgets('read-only shared PNG completes cleanup after opening the chat',
+      (tester) async {
+    final receiver = _Receiver();
+    final opened = <RemoteIdentity>[];
+    final envelope = const StandardMethodCodec()
+        .encodeSuccessEnvelope(ImageCarrier.render('readonly'))
+        .asUnmodifiableView();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler(
+            ImageTransfer.channel.name, (_) async => envelope);
+    late Future<bool> Function() receive;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [homeControllerProvider.overrideWithValue(receiver)],
+      child: MaterialApp(home: Consumer(builder: (context, ref, _) {
+        receive =
+            () => ImageTransfer.receive(context, ref, opened.add, shared: true);
+        return const Scaffold();
+      })),
+    ));
+    expect(await tester.runAsync(receive), isTrue);
+    expect(tester.takeException(), isNull);
+    expect(receiver.received, ['readonly']);
+    expect(opened, [sender]);
+  });
+
   testWidgets(
       'copy preserves PNG, paste and shared image use the image receiver after unlock',
       (tester) async {
@@ -85,6 +171,9 @@ void main() {
     expect(receiver.attachment, orderedEquals(body));
     clipboard = Uint8List(0);
     expect(await receive(false), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('original PNG'), findsOneWidget);
+    expect(opened, hasLength(3));
     expect(receiver.received.length, 3);
   });
 }

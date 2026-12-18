@@ -33,19 +33,30 @@ private final class NavigationMaterialFactory: NSObject, FlutterPlatformViewFact
 private final class NavigationMaterial: NSObject, FlutterPlatformView {
   private let surface: UIVisualEffectView
 
-  init(frame: CGRect, dark: Bool) {
-    let effect: UIVisualEffect
+  private static func material() -> UIVisualEffect {
+    if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled {
+      return UIBlurEffect(style: .systemThickMaterial)
+    }
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
-      effect = UIGlassEffect(style: .regular)
+      return UIGlassEffect(style: .regular)
     } else {
-      effect = UIBlurEffect(style: .systemMaterial)
+      return UIBlurEffect(style: .systemMaterial)
     }
     #else
-    effect = UIBlurEffect(style: .systemMaterial)
+    return UIBlurEffect(style: .systemMaterial)
     #endif
-    surface = UIVisualEffectView(effect: effect)
+  }
+
+  init(frame: CGRect, dark: Bool) {
+    surface = UIVisualEffectView(effect: Self.material())
     super.init()
+    for name in [UIApplication.didBecomeActiveNotification,
+                 UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+                 UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(refreshMaterial),
+                                             name: name, object: nil)
+    }
     surface.frame = frame
     surface.overrideUserInterfaceStyle = dark ? .dark : .light
     surface.isUserInteractionEnabled = false
@@ -54,6 +65,14 @@ private final class NavigationMaterial: NSObject, FlutterPlatformView {
     surface.layer.cornerRadius = 30
     surface.clipsToBounds = true
   }
+
+  @objc private func refreshMaterial() {
+    // Re-evaluate the system material after returning from Settings. Do not
+    // force the clear variant over a user's stronger tint or contrast choice.
+    surface.effect = Self.material()
+  }
+
+  deinit { NotificationCenter.default.removeObserver(self) }
 
   func view() -> UIView { surface }
 }

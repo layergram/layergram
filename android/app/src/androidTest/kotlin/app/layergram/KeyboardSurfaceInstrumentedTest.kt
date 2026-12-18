@@ -64,6 +64,11 @@ class KeyboardSurfaceInstrumentedTest {
       val contacts = views(root).filterIsInstance<ImageButton>().single { it.contentDescription == "Contacts" }
       assertEquals(contacts.height, primary.height); assertEquals(contacts.width, primary.width)
       assertEquals(contacts.top, primary.top)
+      val gallery = tagged(root, "keyboard.photo")
+      val camera = tagged(root, "keyboard.camera")
+      assertTrue(gallery.isShown && camera.isShown && primary.isShown)
+      assertTrue(contacts.right <= gallery.left && gallery.right <= camera.left && camera.right <= primary.left)
+      assertEquals("Recipient", (tagged(root, "keyboard.recipient") as TextView).text)
       assertEquals(tagged(root, "keyboard.status").top, tagged(root, "keyboard.countdown").top)
       assertEquals(View.GONE, tagged(root, "keyboard.clear").visibility)
       assertEquals("Paste and decrypt", primary.contentDescription)
@@ -95,9 +100,26 @@ class KeyboardSurfaceInstrumentedTest {
     rule.runOnUiThread { invoke(service, "renderContacts", listOf(BrokerContact("c1", "Alice", "FP1"))) }
     instrumentation.waitForIdleSync()
     rule.runOnUiThread {
+      assertFalse(tagged(root, "keyboard.camera").isShown)
       assertEquals(before, tagged(root, "keyboard.keys").top)
       assertTrue(tagged(root, "keyboard.search").height > 0)
       assertTrue(tagged(root, "keyboard.keys").top > tagged(root, "keyboard.contactList").parent.let { (it as View).top })
+    }
+  }
+
+  @Test fun cancellationAndSessionCleanupDiscardBothPhotoSources() {
+    instrumentation.runOnMainSync {
+      val (service, root) = surface()
+      val pending = service.javaClass.getDeclaredField("pendingPhotoCamera").apply { isAccessible = true }
+      for (camera in listOf(true, false)) {
+        for (exit in listOf("closeContacts", "clearSensitiveUi")) {
+          pending.set(service, camera)
+          invoke(service, "renderContacts", listOf(BrokerContact("c1", "Alice", "FP1")))
+          invoke(service, exit)
+          assertEquals(null, pending.get(service))
+          assertEquals(View.VISIBLE, (tagged(root, "keyboard.camera").parent as View).visibility)
+        }
+      }
     }
   }
 

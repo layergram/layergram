@@ -21,6 +21,7 @@ import 'package:layergram/core/providers.dart';
 import 'package:layergram/features/system_keyboard/system_keyboard_app_backend.dart';
 import 'package:layergram/features/system_keyboard/system_keyboard_app_service.dart';
 import 'package:layergram/features/system_keyboard/system_keyboard_controller.dart';
+import 'package:layergram/features/system_keyboard/system_keyboard_contact_approval.dart';
 import 'package:layergram/features/system_keyboard/system_keyboard_custody.dart';
 import 'package:layergram/features/system_keyboard/system_keyboard_custody_coordinator.dart';
 
@@ -350,6 +351,49 @@ void main() {
     h.service.dispose();
   });
 
+  for (final issue in KeyboardContactIssue.values) {
+    test('admitted editor gets only ${issue.name} until revocation', () async {
+      final h =
+          _buildHarness(maximumBackgroundDuration: const Duration(seconds: 20));
+      await h.service.start();
+      h.service.attachAutonomousCustody(
+        SystemKeyboardCustodyCoordinator(native: _UnusedCustodyNative()),
+        (_, __, ___) async => throw issue,
+        () {},
+      );
+      h.service.onAppLifecycleChanged(AppLifecycleState.inactive);
+      expect(_status(await h.request('delegate')), 'busy');
+      await _tick();
+      expect(await h.request('delegate'), {'status': issue.name});
+      h.service.noteAppLockRequested();
+      expect(_status(await h.request('delegate')), 'unavailable');
+      h.service.dispose();
+    });
+  }
+
+  test('contact filter is bounded, copied and revoked across owner boundaries',
+      () async {
+    final h = _buildHarness();
+    await h.service.start();
+    final g = h.service.generation;
+    final ids = {for (var i = 0; i < 65; i++) 'id-$i'};
+    expect(h.service.selectKeyboardContacts(g, ids), isFalse);
+    ids.remove('id-64');
+    expect(h.service.selectKeyboardContacts(g, ids), isTrue);
+    ids.clear();
+    expect(h.service.selectedContactIds, hasLength(64));
+    expect(h.service.selectKeyboardContacts(g, null), isFalse);
+    h.service.onOwnerStateChanged();
+    expect(h.service.selectedContactIds, isNull);
+    expect(
+        h.service.selectKeyboardContacts(h.service.generation, {'id'}), isTrue);
+    h.service.noteAppLockRequested();
+    expect(h.service.selectedContactIds, isNull);
+    expect(h.service.selectKeyboardContacts(h.service.generation, {'id'}),
+        isFalse);
+    h.service.dispose();
+  });
+
   test('departure alone never delegates, and request starts preparation once',
       () async {
     final h = _buildHarness(
@@ -420,6 +464,73 @@ void main() {
     await _tick();
   });
 
+  test('a new foreground warm retries a cached runtime failure only once',
+      () async {
+    var opens = 0;
+    final recovery = Completer<void>();
+    final warm = Provider<Future<void> Function()>(
+      (ref) => () => warmSystemKeyboardRuntime(ref),
+    );
+    final container = ProviderContainer(overrides: [
+      v3ApplicationSessionRuntimeProvider.overrideWith((ref) async {
+        if (++opens == 1) throw StateError('Temporary storage failure');
+        await recovery.future;
+        return null;
+      }),
+    ]);
+    addTearDown(container.dispose);
+    final prepare = container.read(warm);
+    await prepare();
+    expect(
+        container.read(v3ApplicationSessionRuntimeProvider).hasError, isTrue);
+    expect(opens, 1);
+    final retry = prepare();
+    final concurrent = prepare();
+    expect(opens, 2);
+    recovery.complete();
+    await Future.wait([retry, concurrent]);
+    await prepare();
+    expect(
+        container.read(v3ApplicationSessionRuntimeProvider).hasError, isFalse);
+    expect(opens, 2);
+  });
+
+  for (final ios in [true, false]) {
+    test(
+        'early native delegate waits for Flutter departure on ${ios ? "iOS" : "Android"}',
+        () async {
+      final h = _buildHarness(
+        maximumBackgroundDuration: ios ? const Duration(seconds: 20) : null,
+      );
+      addTearDown(h.service.dispose);
+      await h.service.start();
+      var attempts = 0;
+      h.service.attachAutonomousCustody(
+        SystemKeyboardCustodyCoordinator(native: _UnusedCustodyNative()),
+        (_, __, ___) async {
+          attempts++;
+        },
+        () {},
+      );
+      h.service.onAppLifecycleChanged(AppLifecycleState.resumed);
+      expect(await h.request('delegate'), {'status': 'busy'});
+      expect(attempts, 0);
+      h.service.onAppLifecycleChanged(AppLifecycleState.inactive);
+      expect(_status(await h.request('delegate')),
+          SystemKeyboardChannelStatus.busy);
+      expect(attempts, 1);
+      await _tick();
+      h.service.onAppLifecycleChanged(AppLifecycleState.resumed);
+      h.service.noteAppLockRequested();
+      expect(_status(await h.request('delegate')),
+          SystemKeyboardChannelStatus.unavailable);
+      h.service.onAppLifecycleChanged(AppLifecycleState.paused);
+      expect(_status(await h.request('delegate')),
+          SystemKeyboardChannelStatus.unavailable);
+      expect(attempts, 1);
+    });
+  }
+
   test('foreground delegate request cannot trigger a custody transfer',
       () async {
     final h = _buildHarness();
@@ -432,6 +543,11 @@ void main() {
       },
       () {},
     );
+    addTearDown(h.service.dispose);
+    expect(await h.request('delegate'), {'status': 'busy'});
+    h.clock.advance(const Duration(seconds: 31));
+    expect(await h.request('delegate'), {'status': 'busy'});
+    h.service.seedAppLockConfig(enabled: true, timeoutSeconds: 0);
     expect(_status(await h.request('delegate')),
         SystemKeyboardChannelStatus.unavailable);
     expect(attempts, 0);

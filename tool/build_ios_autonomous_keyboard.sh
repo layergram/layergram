@@ -156,6 +156,8 @@ done < "$keyboard_root/tool/pq/scka_expected_symbols.txt"
 keyboard_flutter_args=(--config-only "$keyboard_flutter_mode" --no-pub)
 if [ "$keyboard_fixture" = YES ]; then
   keyboard_flutter_args+=(--dart-define=LAYERGRAM_KEYBOARD_DIAGNOSTICS=true)
+  keyboard_display_name="$(plutil -extract CFBundleDisplayName raw "$keyboard_root/ios/LayergramKeyboard/Info.plist")"
+  keyboard_flutter_args+=(--dart-define="LAYERGRAM_IOS_KEYBOARD_NAME=$keyboard_display_name")
 fi
 if [ "$keyboard_simulator" = YES ]; then
   keyboard_flutter_args+=(--simulator)

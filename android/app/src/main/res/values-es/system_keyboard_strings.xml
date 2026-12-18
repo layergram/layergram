@@ -33,4 +33,8 @@ Huella: %2$s</string>
     <string name="sk_take_photo">Tomar foto para cifrar</string>
     <string name="sk_choose_photo">Elegir foto para cifrar</string>
     <string name="sk_finish_text">Termina primero el texto</string>
+    <string name="sk_add_contact">Añade un contacto en Layergram</string>
+    <string name="sk_review_contacts">Revisa los contactos V3 en Layergram</string>
+    <string name="sk_choose_contacts">Elige contactos en Layergram → Seguridad</string>
+    <string name="sk_check_storage">Error al leer contactos. Revisa Layergram</string>
 </resources>

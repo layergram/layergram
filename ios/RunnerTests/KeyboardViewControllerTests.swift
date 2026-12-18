@@ -292,6 +292,16 @@ final class KeyboardViewControllerTests: XCTestCase {
                                                  permutation: nil, inputLayout: .german)[1].inset)
   }
 
+  func testPhotoContinuationRequiresSameRecipientAndFingerprint() {
+    let matches = KeyboardViewController.matchesPhotoRecipient
+    let choice = KeyboardContact(id: "a", name: "Ana", fingerprint: "AB")
+    XCTAssertTrue(matches(choice, choice))
+    XCTAssertFalse(matches(choice, nil))
+    XCTAssertFalse(matches(nil, choice))
+    XCTAssertFalse(matches(choice, KeyboardContact(id: "b", name: "Ana", fingerprint: "AB")))
+    XCTAssertFalse(matches(choice, KeyboardContact(id: "a", name: "Ana", fingerprint: "CD")))
+  }
+
   func testTwoLineComposerHasCircularContextualActionsAndClearControl() throws {
     let keyboard = makeKeyboard()
     let composer = try XCTUnwrap(descendantViews(keyboard.view).first {
@@ -312,8 +322,17 @@ final class KeyboardViewControllerTests: XCTestCase {
     let pasteFrame = keyboard.view.convert(paste.bounds, from: paste)
     let draftFrame = keyboard.view.convert(draft.bounds, from: draft)
     XCTAssertEqual(recipientFrame.midY, pasteFrame.midY, accuracy: 1)
-    XCTAssertLessThan(recipientFrame.maxX, draftFrame.minX)
-    XCTAssertGreaterThan(pasteFrame.minX, draftFrame.maxX)
+    XCTAssertLessThan(recipientFrame.maxY, draftFrame.minY)
+    var edge = recipientFrame.maxX
+    for id in ["photo", "camera"] {
+      let button = try XCTUnwrap(actionButton(id, in: keyboard.view))
+      XCTAssertTrue(effectivelyVisible(button, in: keyboard.view))
+      let frame = button.convert(button.bounds, to: keyboard.view)
+      XCTAssertGreaterThanOrEqual(frame.minX, edge)
+      XCTAssertEqual(frame.midY, pasteFrame.midY, accuracy: 1)
+      edge = frame.maxX
+    }
+    XCTAssertLessThanOrEqual(edge, pasteFrame.minX)
     XCTAssertNil(recipient.title(for: .normal))
     XCTAssertNil((paste as? UIButton)?.title(for: .normal))
     XCTAssertEqual(recipient.accessibilityLabel,
@@ -452,7 +471,7 @@ final class KeyboardViewControllerTests: XCTestCase {
 
   func testTwoLineDraftKeepsBeginningAndEndVisibleAtNarrowWidth() throws {
     let keyboard = makeKeyboard(width: 320, height: 306)
-    keyboard.setLocalDraft("Messaggio segreto di prova")
+    keyboard.setLocalDraft("Messaggio segreto di prova su due righe")
     keyboard.view.layoutIfNeeded()
     let draft = try XCTUnwrap(descendantViews(keyboard.view).first {
       $0.accessibilityIdentifier == "layergram.draft"
@@ -946,8 +965,8 @@ final class KeyboardViewControllerTests: XCTestCase {
       $0.firstItem === keyboard.view && $0.firstAttribute == .height &&
         $0.secondItem == nil
     }
-    XCTAssertEqual(requestedHeight?.constant, 296,
-                   "removing bottom padding must shorten the whole input view")
+    XCTAssertEqual(requestedHeight?.constant, 351,
+                   "reserve the toolbar before selection")
     let space = keyButton("space", in: keyboard.view)
     XCTAssertNotNil(space)
     if let space {
@@ -1047,8 +1066,7 @@ final class KeyboardViewControllerTests: XCTestCase {
     XCTAssertLessThanOrEqual(frame.maxY, keyboard.view.bounds.height)
     XCTAssertGreaterThanOrEqual(frame.minX, 0)
     XCTAssertLessThanOrEqual(frame.maxX, keyboard.view.bounds.width)
-    XCTAssertEqual(recipientFrame.minX, statusFrame.minX, accuracy: 1,
-                   "the recipient shield must align with the status dot")
+    XCTAssertGreaterThan(recipientFrame.minX, statusFrame.minX, "reserve the contact button")
     XCTAssertGreaterThanOrEqual(recipientFrame.height, (recipient as? UILabel)?.font.lineHeight ?? 0,
                                 "the selected recipient must not be vertically clipped")
     XCTAssertGreaterThanOrEqual(recipientFrame.minY, 0)
@@ -1063,10 +1081,9 @@ final class KeyboardViewControllerTests: XCTestCase {
       $0.firstItem === keyboard.view && $0.firstAttribute == .height &&
         $0.secondItem == nil && $0.priority.rawValue == 999
     })
-    XCTAssertEqual(height.constant, 296)
+    XCTAssertEqual(height.constant, 351)
     keyboard.setConfirmedHeaderForDisplay("Ana", seconds: "58s")
-    XCTAssertGreaterThanOrEqual(height.constant, 326,
-      "confirming a contact must expand the real input view, not only the label")
+    XCTAssertEqual(height.constant, 351, "selection should not shift the keys")
   }
 
   func testKeyboardBackgroundBlendsWithSystemContainerInLightAppearance() {
@@ -1112,8 +1129,8 @@ final class KeyboardViewControllerTests: XCTestCase {
     XCTAssertNotNil(draft.closestPosition(to: CGPoint(x: 30, y: 20)),
                     "a tap can resolve a cursor position without activating text input")
     let send = actionButton("primary", in: keyboard.view)!
-    XCTAssertEqual(keyboard.view.convert(send.bounds, from: send).midY,
-                   keyboard.view.convert(draft.bounds, from: draft).midY, accuracy: 1)
+    XCTAssertLessThan(keyboard.view.convert(send.bounds, from: send).maxY,
+                      keyboard.view.convert(draft.bounds, from: draft).minY)
     let letterKey = keyButtons(in: keyboard).first!
     XCTAssertGreaterThan(keyboard.view.convert(letterKey.bounds, from: letterKey).minY,
                          keyboard.view.convert(draft.bounds, from: draft).minY)
@@ -1544,6 +1561,17 @@ final class KeyboardViewControllerTests: XCTestCase {
                    "the backspace symbol must match Shift instead of the system blue")
   }
 
+  func testContactPromptsNeverRequestAnotherUnlock() {
+    for code in ["addContact", "reviewContacts", "chooseContacts", "checkStorage"] {
+      for language in [english, italian, spanish] {
+        let prompt = KeyboardViewController.ContactIssue(rawValue: code)?.prompt(language)
+        XCTAssertFalse(prompt?.isEmpty ?? true)
+        XCTAssertNotEqual(prompt, KeyboardViewController.Copy.string(.openApp, in: language))
+      }
+    }
+    XCTAssertNil(KeyboardViewController.ContactIssue(rawValue: "unavailable"))
+  }
+
   func testLocalCopyCoversEnglishItalianAndSpanishWithoutAssumingLocale() {
     for key in KeyboardViewController.StringKey.allCases {
       for language in [english, italian, spanish] {
@@ -1635,7 +1663,7 @@ final class KeyboardViewControllerTests: XCTestCase {
       darkAttachment.lifetime = .keepAlways
       add(darkAttachment)
       keyboard.overrideUserInterfaceStyle = .light
-      keyboard.setLocalDraft("Messaggio segreto di prova")
+      keyboard.setLocalDraft("Messaggio segreto di prova su due righe")
       keyboard.view.layoutIfNeeded()
       let filledImage = renderer.image { context in
         keyboard.view.layer.render(in: context.cgContext)

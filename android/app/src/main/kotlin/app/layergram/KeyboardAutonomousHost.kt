@@ -144,6 +144,7 @@ internal object KeyboardAutonomousHost {
 
   /** App delegation is one-shot. Busy polling never extends the bootstrap. */
   fun begin(nonce: String, ui: () -> Boolean, delegate: (Map<String, Any>, MethodChannel.Result) -> Unit,
+            setupRequired: ((String) -> Unit)? = null,
             callback: (Boolean) -> Unit) {
     if (!enabled() || appForeground || !ui() || hasBiometricFlow) {
       traceForTesting?.invoke("beginDenied:enabled=${enabled()}:foreground=$appForeground:visible=${ui()}")
@@ -168,6 +169,14 @@ internal object KeyboardAutonomousHost {
               traceForTesting?.invoke("delegateStage:$stage")
             if (status in setOf("ok", "busy", "unavailable")) traceForTesting?.invoke("delegateStatus:$status")
             if (status in setOf("ok", "unavailable")) qaStage("delegateStatus:$status")
+            if (!ui() || appForeground || SystemClock.elapsedRealtime() >= deadline) {
+              waiting = false; callback(false); return
+            }
+            if (status != null && KeyboardContactIssue.fromStatus(status) != null && setupRequired != null) {
+              closeEditor()
+              setupRequired(status)
+              return
+            }
             if (reply?.get("status") == "busy") { handler.postDelayed({ poll() }, 100); return }
             waiting = false
             try {

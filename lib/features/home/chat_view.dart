@@ -100,7 +100,26 @@ class _ExpiryOption {
   const _ExpiryOption({required this.minutes, this.value, this.unit});
 }
 
+// Scoped to the current ProviderContainer, including on multi-window hosts.
+final _chatViews = Provider((ref) => <ChatViewState>{});
+
 class ChatViewState extends ConsumerState<ChatView> {
+  late final Set<ChatViewState> _views;
+
+  static bool refreshVisible(WidgetRef ref, String identityId) {
+    for (final chat in ref.read(_chatViews)) {
+      if (chat.mounted &&
+          chat.widget.contact.identityId == identityId &&
+          chat._imageScope.active &&
+          ModalRoute.isCurrentOf(chat.context) == true &&
+          TickerMode.valuesOf(chat.context).enabled) {
+        chat.refreshAfterDecodedMessage();
+        return true;
+      }
+    }
+    return false;
+  }
+
   late final HomeController _homeController;
   static const _coverClearButtonKey =
       ValueKey<String>('chat_composer_clear_cover');
@@ -202,6 +221,7 @@ class ChatViewState extends ConsumerState<ChatView> {
   bool _sending = false;
   bool _exporting = false;
   bool _openingImage = false;
+  bool _receivingImage = false;
   var _imageScope = PrivateImageScope();
   void _invalidatePrivateContent() {
     _imageScope.revoke();
@@ -220,7 +240,10 @@ class ChatViewState extends ConsumerState<ChatView> {
     }
   }
 
-  void _setImageBusy(bool busy) => setState(() => _exporting = busy);
+  void _setImageBusy(bool busy, {bool receiving = false}) => setState(() {
+        _exporting = busy;
+        _receivingImage = receiving;
+      });
   OverlayEntry? _exportToastEntry;
   Timer? _exportToastTimer;
   int? _exactCoverMissingCount;
@@ -1040,6 +1063,7 @@ class ChatViewState extends ConsumerState<ChatView> {
   @override
   void initState() {
     super.initState();
+    _views = ref.read(_chatViews)..add(this);
     _homeController = ref.read(homeControllerProvider);
     _decryptionPrimed = widget.embedded;
     _coverCtrl.addListener(_onFieldChanged);
@@ -1744,6 +1768,7 @@ class ChatViewState extends ConsumerState<ChatView> {
 
   @override
   void dispose() {
+    _views.remove(this);
     _imageScope.revoke();
     _exportToastTimer?.cancel();
     _exportToastEntry?.remove();
@@ -2560,7 +2585,7 @@ class ChatViewState extends ConsumerState<ChatView> {
                 ),
           thread: StreamBuilder<List<MessageRecord>>(
             key: ObjectKey(_imageScope),
-            stream: ref.read(messagesRepositoryProvider).watchThread(
+            stream: ref.watch(messagesRepositoryProvider).watchThread(
                 widget.contact.identityId,
                 limit: _isSearching ? 999999 : _messageLimit),
             builder: (context, snapshot) {
@@ -2618,11 +2643,15 @@ class ChatViewState extends ConsumerState<ChatView> {
                       (m.ciphertextBase64 != null && m.nonceBase64 != null);
 
                   return FutureBuilder<String?>(
+                    key: ValueKey(m.id),
                     future: _decryptionPrimed ? _getDecryptFuture(m) : null,
                     builder: (context, snapshot) {
                       final decrypted = snapshot.data ?? _decryptedCache[m.id];
 
-                      if (isEncrypted && !_decryptionPrimed) {
+                      if (isEncrypted &&
+                          decrypted == null &&
+                          (!_decryptionPrimed ||
+                              snapshot.connectionState != ConnectionState.done)) {
                         return Align(
                           alignment: incoming
                               ? Alignment.centerLeft
@@ -2632,6 +2661,7 @@ class ChatViewState extends ConsumerState<ChatView> {
                             child: Container(
                               width: 132,
                               height: 44,
+                              alignment: Alignment.center,
                               decoration: ShapeDecoration(
                                 color: incoming
                                     ? Theme.of(context)
@@ -2644,6 +2674,10 @@ class ChatViewState extends ConsumerState<ChatView> {
                                 shape: ContinuousRectangleBorder(
                                   borderRadius: BorderRadius.circular(28),
                                 ),
+                              ),
+                              child: const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
                               ),
                             ),
                           ),

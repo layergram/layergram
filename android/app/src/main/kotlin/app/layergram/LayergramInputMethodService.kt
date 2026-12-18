@@ -100,6 +100,7 @@ class LayergramInputMethodService : InputMethodService() {
 
   private var admitted = false
   private var connected = false
+  private var contactIssue: KeyboardContactIssue? = null
   private var beginRequested = false
   private var selectedContact: BrokerContact? = null
   private var carrierBuffer: String? = null
@@ -468,8 +469,13 @@ class LayergramInputMethodService : InputMethodService() {
       gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE
       setPadding(dp(10), dp(3), dp(10), dp(3))
     }
+    recipientRow!!.addView(iconButton("contacts", getString(R.string.sk_action_contacts)) { requestContacts() },
+      LinearLayout.LayoutParams(dp(40), dp(40)))
     recipientShield = ImageView(this).apply { tag = "keyboard.shield" }
-    recipientName = TextView(this).apply { textSize = 15f; setTextColor(inkColor); tag = "keyboard.recipient" }
+    recipientName = TextView(this).apply { textSize = 15f; setTextColor(inkColor); tag = "keyboard.recipient"
+      setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
+      setPaddingRelative(dp(6), 0, 0, 0)
+      setOnClickListener { requestContacts() } }
     recipientRow!!.addView(recipientShield, LinearLayout.LayoutParams(dp(16), dp(20)).apply { marginEnd = dp(8) })
     recipientRow!!.addView(recipientName, LinearLayout.LayoutParams(0, WRAP, 1f))
     for (camera in listOf(false, true)) {
@@ -482,7 +488,7 @@ class LayergramInputMethodService : InputMethodService() {
         setPadding(dp(7), dp(7), dp(7), dp(7))
         setOnClickListener { startPhoto(camera) }
       }
-      recipientRow!!.addView(button, LinearLayout.LayoutParams(dp(42), dp(40)))
+      recipientRow!!.addView(button, LinearLayout.LayoutParams(dp(48), dp(48)))
     }
     root.addView(recipientRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
@@ -490,8 +496,6 @@ class LayergramInputMethodService : InputMethodService() {
       gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(6))
     }
     composeRow = compose
-    compose.addView(iconButton("contacts", getString(R.string.sk_action_contacts)) { requestContacts() },
-      LinearLayout.LayoutParams(dp(40), dp(40)))
     val field = FrameLayout(this).apply { background = background(if (dark) Color.rgb(42, 42, 44) else Color.WHITE, 12) }
     draftView = KeyboardDraftView(this).apply {
       hint = getString(R.string.sk_draft_hint); setHintTextColor(muted)
@@ -508,7 +512,7 @@ class LayergramInputMethodService : InputMethodService() {
     insertButton = iconButton("paste", getString(R.string.sk_action_paste_decode)) {
       if (draft.text.isEmpty()) pasteCarrierFromClipboard() else requestInsert()
     }.apply { tag = "keyboard.primary" }
-    compose.addView(insertButton, LinearLayout.LayoutParams(dp(40), dp(40)))
+    recipientRow!!.addView(insertButton, LinearLayout.LayoutParams(dp(40), dp(40)))
     root.addView(compose, LinearLayout.LayoutParams(MATCH, WRAP))
 
     contactsSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -547,6 +551,7 @@ class LayergramInputMethodService : InputMethodService() {
     previewSection!!.addView(plainButton(getString(R.string.sk_preview_clear)) {
       previewView?.text = ""; previewTitle?.text = ""; decodedSender = null
       previewSection?.visibility = View.GONE; composeRow?.visibility = View.VISIBLE; keysContainer?.visibility = View.VISIBLE
+      updateInsertLabel()
     })
     root.addView(previewSection)
 
@@ -805,21 +810,29 @@ class LayergramInputMethodService : InputMethodService() {
 
   // --- recipient chooser ---------------------------------------------------
 
-  private fun requestContacts() {
-    if (!connected) { resumeKeyboard { requestContacts() }; return }
+  private var pendingPhotoCamera: Boolean? = null
+  private var pickerVersion = 0L
+
+  private fun requestContacts(camera: Boolean? = null) {
+    if (!connected) { resumeKeyboard { requestContacts(camera) }; return }
     if (!requireActiveEditor()) return
     val epoch = editorEpoch
+    val version = ++pickerVersion
     showStatus(R.string.sk_status_loading)
     SystemKeyboardBroker.loadContacts { outcome ->
-      if (!guardEpoch(epoch)) return@loadContacts
+      if (!guardEpoch(epoch) || version != pickerVersion) return@loadContacts
       when (outcome) {
         is BrokerOutcome.Failure -> showFailure(outcome.status)
-        is BrokerOutcome.Success -> renderContacts(outcome.value)
+        is BrokerOutcome.Success -> {
+          pendingPhotoCamera = camera
+          renderContacts(outcome.value)
+        }
       }
     }
   }
 
   private fun renderContacts(contacts: List<BrokerContact>) {
+    recipientRow?.visibility = View.GONE
     loadedContacts = contacts; search.clear(); searching = true; presentSearch()
     contactsSection?.visibility = View.VISIBLE; composeRow?.visibility = View.GONE
     previewSection?.visibility = View.GONE; keysContainer?.visibility = View.VISIBLE
@@ -838,9 +851,11 @@ class LayergramInputMethodService : InputMethodService() {
   }
 
   private fun closeContacts() {
+    pendingPhotoCamera = null; pickerVersion++
     searching = false; search.clear(); loadedContacts = emptyList()
     contactsContainer?.removeAllViews(); contactsSection?.visibility = View.GONE
     composeRow?.visibility = View.VISIBLE; keysContainer?.visibility = View.VISIBLE
+    updateInsertLabel()
     showStatus(R.string.sk_status_ready)
   }
 
@@ -857,19 +872,29 @@ class LayergramInputMethodService : InputMethodService() {
       setTextColor(functionInk); background = background(functionColor, 22)
     }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) })
     row.addView(plainButton(getString(R.string.sk_confirm_yes)) {
-      if (guardEpoch(epoch) && requireActiveEditor()) selectContact(contact.id, epoch)
+      if (guardEpoch(epoch) && requireActiveEditor()) selectContact(contact.id, epoch, contact.fingerprint)
     }.apply { setTextColor(functionInk); background = background(functionColor, 22) }, LinearLayout.LayoutParams(0, dp(40), 1f))
     container.addView(row)
     container.addView(sectionTitle(getString(R.string.sk_contact_confirm_message, contact.name, contact.fingerprint)))
   }
 
-  private fun selectContact(contactId: String, epoch: Int) {
+  private fun selectContact(contactId: String, epoch: Int, fingerprint: String? = null) {
+    val version = ++pickerVersion
+    val camera = pendingPhotoCamera
     SystemKeyboardBroker.selectContact(contactId) { outcome ->
-      if (!guardEpoch(epoch)) return@selectContact
+      if (!guardEpoch(epoch) || version != pickerVersion) return@selectContact
       when (outcome) {
         is BrokerOutcome.Failure -> showFailure(outcome.status)
         is BrokerOutcome.Success -> {
-          selectedContact = outcome.value; closeContacts(); updateInsertLabel()
+          if (contactId != outcome.value.id || (fingerprint != null && fingerprint != outcome.value.fingerprint)) {
+            selectedContact = null
+            closeContacts()
+            showStatus(R.string.sk_error_unavailable)
+            return@selectContact
+          }
+          selectedContact = outcome.value
+          closeContacts()
+          if (camera != null && fingerprint != null) startPhoto(camera)
         }
       }
     }
@@ -882,8 +907,9 @@ class LayergramInputMethodService : InputMethodService() {
     insertButton?.isEnabled = !operationInFlight
     clearDraftButton?.visibility = if (hasText) View.VISIBLE else View.GONE
     val contact = selectedContact
-    recipientRow?.visibility = if (contact == null || contactsSection?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-    recipientName?.text = contact?.name ?: ""
+    recipientRow?.visibility = if (composeRow?.visibility != View.VISIBLE || contactsSection?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    recipientName?.text = contact?.name ?: getString(R.string.sk_contacts_title)
+    recipientShield?.visibility = if (contact == null) View.GONE else View.VISIBLE
     val phase = contact?.securityPhase
     val color = when (KeyboardPresentation.shieldState(phase)) {
       "active" -> Color.rgb(48, 209, 88); "pending" -> Color.rgb(255, 159, 10)
@@ -899,10 +925,17 @@ class LayergramInputMethodService : InputMethodService() {
   // --- compose, insert, acknowledge ---------------------------------------
 
   private fun startPhoto(camera: Boolean) {
+    if (!connected) {
+      if (contactIssue != null) showReentryStatus() else resumeKeyboard { startPhoto(camera) }
+      return
+    }
     if (!requireActiveEditor() || operationInFlight) return
-    val recipient = selectedContact ?: return
     if (draft.text.isNotEmpty()) { showStatus(R.string.sk_finish_text); return }
-    if (!SystemKeyboardBroker.requestPhoto(recipient, camera)) return
+    val recipient = selectedContact ?: return requestContacts(camera)
+    if (!SystemKeyboardBroker.requestPhoto(recipient, camera)) {
+      showStatus(R.string.sk_error_unavailable)
+      return
+    }
     try {
       startActivity(Intent(this, MainActivity::class.java).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -1009,10 +1042,12 @@ class LayergramInputMethodService : InputMethodService() {
     }
     val epoch = editorEpoch
     carrierBuffer = null
-    // A pasted message cannot silently keep a previous outbound recipient.
+    // A pasted message also supersedes any pending photo picker callback.
+    pendingPhotoCamera = null; pickerVersion++
     selectedContact = null; decodedSender = null; updateInsertLabel()
+    val version = pickerVersion
     SystemKeyboardBroker.decode(carrier) { outcome ->
-      if (!guardEpoch(epoch)) return@decode
+      if (!guardEpoch(epoch) || version != pickerVersion) return@decode
       when (outcome) {
         is BrokerOutcome.Failure -> showFailure(outcome.status)
         is BrokerOutcome.Success -> renderPreview(outcome.value)
@@ -1029,6 +1064,7 @@ class LayergramInputMethodService : InputMethodService() {
     selectedContact = null; updateInsertLabel()
     decodedSender = if (preview.contactId.isNotEmpty()) BrokerContact(preview.contactId, preview.contactName, preview.fingerprint) else null
     composeRow?.visibility = View.GONE
+    recipientRow?.visibility = View.GONE
     previewView?.text = preview.text
     previewSection?.visibility = View.VISIBLE
     keysContainer?.visibility = View.GONE
@@ -1079,6 +1115,7 @@ class LayergramInputMethodService : InputMethodService() {
     if (!SystemKeyboardBroker.hasEditorGeneration()) {
       SystemKeyboardBroker.bindEditor()
     }
+    contactIssue = null
     beginRequested = true
     connected = false
     val epoch = editorEpoch
@@ -1090,6 +1127,7 @@ class LayergramInputMethodService : InputMethodService() {
           // No automatic fallback: a new admitted editor is required after an
           // initial begin failure. An expired active editor uses biometrics.
           connected = false
+          contactIssue = KeyboardContactIssue.fromStatus(outcome.status)
           showFailure(outcome.status)
         }
         is BrokerOutcome.Success -> {
@@ -1113,7 +1151,7 @@ class LayergramInputMethodService : InputMethodService() {
     if (!admitted || !connected || !SystemKeyboardBroker.isEditorUsableNow()) {
       KeyboardQaTrace.emit(
         this, "keyNeedsAdmission:admitted=$admitted:connected=$connected:binding=${editorBinding != null}")
-      if (admitted && !connected) resumeKeyboard()
+      if (admitted && !connected && contactIssue == null) resumeKeyboard()
       showReentryStatus()
       return false
     }
@@ -1193,6 +1231,8 @@ class LayergramInputMethodService : InputMethodService() {
    * confirmed recipient, chooser list, preview labels and inline confirmation. String content is dropped, not zeroized.
    */
   private fun clearSensitiveUi() {
+    pendingPhotoCamera = null; pickerVersion++
+    contactIssue = null
     committedCarrierInEditor = false
     clearDraft()
     carrierBuffer = null
@@ -1217,6 +1257,7 @@ class LayergramInputMethodService : InputMethodService() {
   }
 
   private fun showReentryStatus() {
+    if (admitted && !isKeyguardLocked()) contactIssue?.let { showStatus(it.message); return }
     val status = KeyboardReentryStatusPolicy.status(admitted,
       biometricInFlight || biometricVerified || biometricCompleting,
       SystemKeyboardBroker.canOfferBiometricUnlock())
@@ -1244,6 +1285,7 @@ class LayergramInputMethodService : InputMethodService() {
 
   /** Maps every internal failure to one short, identity-free user message. */
   private fun showFailure(status: String) {
+    KeyboardContactIssue.fromStatus(status)?.let { showStatus(it.message); return }
     if (status == SystemKeyboardBroker.STATUS_UNAVAILABLE) {
       showReentryStatus()
       return

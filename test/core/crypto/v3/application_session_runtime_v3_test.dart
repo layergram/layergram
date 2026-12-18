@@ -33,6 +33,7 @@ import 'package:layergram/core/crypto/v3/scka_candidate_ffi.dart';
 import 'package:layergram/core/storage/aux_record_repository.dart';
 import 'package:layergram/core/storage/local_database.dart';
 import 'package:layergram/core/storage/messages_repository.dart';
+import 'package:layergram/core/storage/identities_repository.dart';
 
 void main() {
   const aliceMnemonic =
@@ -310,6 +311,74 @@ void main() {
         : V3SckaCandidateFfiBackend.open(libraryPath: library);
   }
 
+  test('shared JPEG cover opens as first message with no existing thread',
+      () async {
+    final native = Platform.environment['LG_IMAGE_TEST_MLKEM'];
+    final identities = V3IdentityRuntime(
+      seedService: SeedService(),
+      backendLoader: () => native == null
+          ? _HandshakeMlKemBackend()
+          : MlKem768FfiBackend.open(libraryPath: native),
+    );
+    addTearDown(identities.close);
+    final local = LocalIdentity(
+      identityId: 'legacy-storage-owner',
+      publicKeyBase64: 'legacy-public-key',
+      fingerprint: 'legacy-fingerprint',
+      displayName: 'Alice',
+      mnemonic: aliceMnemonic,
+    );
+    final handle = await identities.primaryHandle(local);
+    expect(handle.publicIdentity.identityId, isNot(local.identityId));
+    final runtime = await V3ApplicationSessionRuntime.open(
+      localIdentity: handle,
+      scopeToken: aliceScope,
+      sckaBackend: imageBackend(),
+    );
+    addTearDown(runtime.close);
+    final messages = MessagesRepository();
+    addTearDown(messages.dispose);
+    await messages.setActiveContext(
+        scopeToken: aliceScope, storageKey: SecretKey(_testBytes(32, 0x92)));
+    final peer = V3IdentityAdapter.toRemoteIdentity(bob.publicIdentity, verified: true);
+    final container = ProviderContainer(overrides: [
+      identitiesRepositoryProvider.overrideWithValue(_ImagePeers(peer)),
+      activeIdentityIdProvider.overrideWith((_) => local.identityId),
+      effectiveKeyTagProvider.overrideWithValue('alice-primary'),
+      v3IdentityRuntimeProvider.overrideWithValue(identities),
+      v3ApplicationSessionRuntimeProvider.overrideWith((_) async => runtime),
+      messagesRepositoryProvider.overrideWithValue(messages),
+    ]);
+    addTearDown(container.dispose);
+    final controller = container.read(homeControllerProvider);
+    final remote = await V3ApplicationSessionRuntime.open(
+      localIdentity: bob, scopeToken: bobScope, sckaBackend: imageBackend());
+    addTearDown(remote.close);
+    final outgoing = MessagesRepository();
+    addTearDown(outgoing.dispose);
+    await outgoing.setActiveContext(scopeToken: bobScope,
+        storageKey: SecretKey(_testBytes(32, 0x94)));
+    final bridge = V3ApplicationChatBridge(runtime: remote,
+        messagesRepository: outgoing, keyTag: 'bob-primary');
+    final target = V3IdentityAdapter.toRemoteIdentity(handle.publicIdentity, verified: true);
+    await bridge.ensureContactPolicy(target, V3HandshakeMode.normal);
+    final image = ImagePayload.prepare(img.encodePng(img.Image(width:128,height:96)));
+    final export = await bridge.prepareOutbound(contact: target,
+        mode: V3HandshakeMode.normal, carrierMode: V3ChatCarrierMode.text,
+        text: image, eligibilityPolicy: bridge.eligibilityForContact(target));
+    final png = PhotoCover.render((sealed: export.bundledText,
+        rgb: PhotoCover.prepare(File('assets/covers/Waves_at_beach.jpg').readAsBytesSync()),
+        mode: CoverMode.jpeg));
+    final packet = FullImage.read(img.encodeJpg(img.decodePng(png)!,quality:75,
+        chroma: img.JpegChroma.yuv420));
+    expect(await messages.getAllMessages(), isEmpty);
+    final result = await controller.receiveImage(packet.sealed, null, body: packet.body);
+    expect(result?.kind, DecodeKind.success);
+    expect(result?.v3Inbound?.contact?.identityId, peer.identityId);
+    final record = (await messages.watchThread(peer.identityId).first).single;
+    expect(await controller.openCompactImage(record.id), ImagePayload.preview(image));
+  });
+
   test('chat prepares a first image only for the current storage owner',
       () async {
     final native = Platform.environment['LG_IMAGE_TEST_MLKEM'];
@@ -496,6 +565,7 @@ void main() {
 
         final pixels = img.encodePng(img.Image(width: 128, height: 96));
         final compact = ImagePayload.prepare(pixels);
+        String? firstSentPhoto;
         int? firstA, firstB, firstProtected;
         final protectedSenders = <String>{};
         try {
@@ -528,12 +598,25 @@ void main() {
               firstProtected ??= i + 1;
               protectedSenders.add(sender.localIdentityId);
             }
+            if (i == 0 && attachment != null) {
+              firstSentPhoto =
+                  'v3m:${out.messageExport?.logicalMessageId ?? out.preFsMetadata!.messageId}';
+              expect(await sender.storeImageBody(attachment.body,
+                  contactId: target.identityId, outgoing: true, recordId: firstSentPhoto), isTrue);
+            }
             await sender.markExported(out);
             final token = out.bundledText;
             final packet = attachment == null
                 ? null
                 : FullImage.read(FullImage.render(
-                    (sealed: token, body: attachment.body, source: null)));
+                    (
+                      sealed: token,
+                      body: attachment.body,
+                      source: firstSentPhoto != null && !fromA && i == 1
+                          ? File('assets/covers/Mountain_Lake_Sunset.jpg')
+                              .readAsBytesSync()
+                          : null,
+                    )));
             final carrier = packet?.sealed ??
                 (type == 'C'
                     ? ImageCarrier.read(ImageCarrier.render(token))
@@ -582,6 +665,15 @@ void main() {
                   'FS_RESULT pattern=$pattern burst=$burst A=$firstA B=$firstB firstProtected=$firstProtected bothSent=${i + 1}');
               break;
             }
+          }
+          if (firstSentPhoto != null) {
+            await aliceMessages.setActiveContext(
+              scopeToken: aliceScope,
+              storageKey: SecretKey(_testBytes(32, 0x82)),
+            );
+            final thread = await aliceMessages.watchThread(bobContact.identityId).first;
+            expect(thread.any((m) => m.id == firstSentPhoto && m.direction == 'outgoing'), isTrue);
+            expect(await aliceBridge.openImageBody(firstSentPhoto), pixels);
           }
           expect(firstA, isNotNull);
           expect(firstB, isNotNull);
@@ -3030,3 +3122,10 @@ bool _constantTimeBytesEqual(Uint8List left, Uint8List right) {
 Uint8List _testBytes(int length, int start) => Uint8List.fromList(
       List<int>.generate(length, (index) => (start + index) & 0xff),
     );
+
+class _ImagePeers extends Fake implements IdentitiesRepository {
+  _ImagePeers(this.peer);
+  final RemoteIdentity peer;
+  @override
+  Stream<List<RemoteIdentity>> watchRemote() => Stream.value([peer]);
+}

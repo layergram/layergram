@@ -1,5 +1,6 @@
 package app.layergram
 
+import android.view.ScaleGestureDetector
 import android.Manifest
 import android.app.Dialog
 import android.content.pm.PackageManager
@@ -265,6 +266,7 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
     var provider: ProcessCameraProvider? = null
     var active: ImageAnalysis? = null
     screen.setOnDismissListener {
+      preview.setOnTouchListener(null)
       tracker.removeWindowLayoutInfoListener(onLayout)
       active?.let { it.clearAnalyzer(); provider?.unbind(it) }
       active = null
@@ -350,7 +352,31 @@ internal class PrivatePhotoCamera(private val host: FlutterActivity) {
         }
       }
       val lens = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-      camera.bindToLifecycle(host, lens, analysis)
+      val bound = camera.bindToLifecycle(host, lens, analysis)
+      val pinch = ScaleGestureDetector(host, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        private var zoom = 0f
+
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+          zoom = 0f
+          return true
+        }
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+          if (dialog !== screen || active !== analysis || capturing || frame == null ||
+              host.isFinishing || host.isDestroyed) return true
+          val state = bound.cameraInfo.zoomState.value ?: return true
+          val minZoom = state.minZoomRatio
+          val maxZoom = minOf(state.maxZoomRatio, 8f)
+          if (maxZoom <= minZoom) return true
+          val factor = detector.scaleFactor
+          if (!factor.isFinite() || factor <= 0f) return true
+          val base = if (zoom > 0f) zoom else state.zoomRatio
+          zoom = (base * factor).coerceIn(minZoom, maxZoom)
+          if (zoom != base) bound.cameraControl.setZoomRatio(zoom)
+          return true
+        }
+      }).apply { isQuickScaleEnabled = false }
+      preview.setOnTouchListener { _, event -> pinch.onTouchEvent(event); true }
       flip.setOnClickListener {
         try {
           bind(camera, !front)

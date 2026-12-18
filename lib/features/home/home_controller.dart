@@ -50,6 +50,29 @@ class DecryptedMessagePreview {
 
   final String text;
   final int timestamp;
+
+  // The repository already authenticated and filtered this projection. Only
+  // consume its existing public UI label, never infer a type from ciphertext.
+  static DecryptedMessagePreview? projectedImage(
+      MessageRecord m, String? activeTag) {
+    if (activeTag == null || m.keyTag != activeTag || !m.isV3Encrypted ||
+        m.fsClassification != FsMessageClassification.preFs ||
+        m.preFsImageManifest == null || m.isDeleted || m.deleteAfterRead ||
+        m.expireAfter != null) {
+      return null;
+    }
+    final label = m.text;
+    if (label != ImageFormatV1.compactLabel && label != ImageManifest.label) {
+      return null;
+    }
+    return DecryptedMessagePreview(text: label!, timestamp: m.timestamp);
+  }
+
+  // Keep the stored protocol labels intact for opening the attachment.
+  String get chatListText => switch (text) {
+        ImageFormatV1.compactLabel || ImageManifest.label || '🖼 [LG1]' => '🖼',
+        _ => text,
+      };
 }
 
 class FsSendBlockedException implements Exception {
@@ -949,6 +972,16 @@ class HomeController {
     final hasV3Messages =
         sortedMessages.any((message) => message.isV3Encrypted);
     final v3Bridge = hasV3Messages ? await _protocolV3Bridge() : null;
+    // A v3-only thread never needs the legacy private key or ratchet state.
+    if (v3Bridge != null && sortedMessages.every((m) => m.isV3Encrypted)) {
+      for (final m in sortedMessages) {
+        final text = m.text ?? await v3Bridge.loadPlaintext(m.id);
+        if (text != null) {
+          return DecryptedMessagePreview(text: text, timestamp: m.timestamp);
+        }
+      }
+      return null;
+    }
     final privateKey = await _activePrivateKey();
     if (privateKey == null && v3Bridge == null) return null;
 
@@ -1132,6 +1165,19 @@ class HomeController {
       }
       final payload = inbound.payload;
       if (payload?.imageManifest != null && imageBody == null) return null;
+      if (inbound.status == V3ChatInboundStatus.delivered &&
+          imageBody == null) {
+        if (payload == null) return null;
+        // Wait for this exact authenticated record in the original storage
+        // lease. Never infer delivery from the newest bubble in a thread.
+        final id = '${V3ApplicationPayloadCodec.messageRecordIdPrefix}'
+            '${payload.stableMessageId}';
+        final stored = await bridge.loadCompactImage(id);
+        if (stored == null || stored != payload.text) return null;
+        final preview = ImagePayload.preview(stored);
+        if (preview == null) return null;
+        preview.fillRange(0, preview.length, 0);
+      }
       if (imageBody != null) {
         if (inbound.status == V3ChatInboundStatus.delivered &&
             payload?.imageManifest == null) {

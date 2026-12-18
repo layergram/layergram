@@ -143,7 +143,7 @@ Future<({CoverSource source, CoverMode mode})?> showCoverPicker(
 
 typedef CoverPixels = ({CoverMode mode, Uint8List rgb});
 
-enum _ReviewAction { change, share, copy }
+enum _ReviewAction { change, share, copy, grid }
 
 /// Only the verified PNG is retained while a replacement is being chosen.
 /// A cancelled picker returns to that preview without rendering it again.
@@ -235,21 +235,32 @@ Future<Uint8List?> reviewCover(
             onPressed: () => Navigator.pop(ctx, _ReviewAction.change),
             child: Text(PhotoLabel.changeCover.of(context)),
           ),
+          if (body == null && png != null)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.pop(ctx, _ReviewAction.grid),
+              icon: const Icon(Icons.grid_on),
+              label: Text(PhotoLabel.shareGrid.of(ctx)),
+            ),
           if (png != null && onCopy != null)
             OutlinedButton.icon(
               onPressed: () => Navigator.pop(ctx, _ReviewAction.copy),
-              icon: const Icon(Icons.copy),
+              icon: const Icon(Icons.copy_outlined, size: 20),
               label: Text(MaterialLocalizations.of(ctx).copyButtonLabel),
             ),
           if (png != null)
-            FilledButton(
+            FilledButton.icon(
               onPressed: () => Navigator.pop(ctx, _ReviewAction.share),
-              child: Text(shareLabel),
+              icon: Icon(AppPlatform.isLinux ? Icons.save : Icons.ios_share_outlined, size: 20),
+              label: Text(shareLabel),
             ),
         ],
       ),
     );
     if (action == null || !context.mounted || !current()) return null;
+    if (action == _ReviewAction.grid && body == null) {
+      // Reuse the sealed message. Never advance the ratchet twice.
+      return compute(ImageCarrier.render, sealed);
+    }
     if (action == _ReviewAction.copy) {
       onCopy?.call();
       return png;

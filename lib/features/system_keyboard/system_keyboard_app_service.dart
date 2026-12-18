@@ -470,6 +470,26 @@ class SystemKeyboardAppService extends ChangeNotifier
   Future<void> Function(
           int idleMillis, bool scramble, bool Function() stillAdmitted)?
       _prepareAutonomous;
+  KeyboardContactIssue? _contactIssue;
+  Set<String>? _selectedContactIds;
+  Set<String>? get selectedContactIds => _selectedContactIds;
+
+  // A temporary filter, never a source of approval. Revalidate each entry
+  // against the current identity and V3 policy before every delegation.
+  bool selectKeyboardContacts(int ownerGeneration, Set<String>? ids) {
+    if (_disposed ||
+        !_ordinaryOwnerReady ||
+        _backgroundAt != null ||
+        generation != ownerGeneration ||
+        (ids != null && (ids.isEmpty || ids.length > keyboardContactLimit))) {
+      return false;
+    }
+    _selectedContactIds = ids == null ? null : Set.unmodifiable(ids);
+    _revokeEverything();
+    _notify();
+    return true;
+  }
+
   bool _attemptedAutonomousDeparture = false;
   bool _autonomousPreparationInFlight = false;
   int _autonomousPreparationToken = 0;
@@ -519,6 +539,12 @@ class SystemKeyboardAppService extends ChangeNotifier
     }).catchError((Object error, StackTrace __) {
       if (preparationToken == _autonomousPreparationToken) {
         _autonomousPreparationInFlight = false;
+      }
+      if (error is KeyboardContactIssue &&
+          preparationToken == _autonomousPreparationToken &&
+          valid()) {
+        _contactIssue = error;
+        return;
       }
       _traceAutonomousPreparation('prepareFailed');
       _traceAutonomousPreparation(switch (error) {
@@ -648,6 +674,7 @@ class SystemKeyboardAppService extends ChangeNotifier
       // Ordinary build: hide the surface and make sure the native component is
       // off. No consent, key, contact or runtime read happens here.
       _optInLoaded = true;
+      _selectedContactIds = null;
       _optIn = false;
       _nativeConfigured = false;
       await _applyNativePreference(intent, false);
@@ -758,6 +785,7 @@ class SystemKeyboardAppService extends ChangeNotifier
     if (!value) {
       // Revoke first: the in-memory and native state is disabled before any
       // asynchronous persistence can fail.
+      _selectedContactIds = null;
       _optIn = false;
       _nativeConfigured = false;
       _revokeEverything();
@@ -778,6 +806,7 @@ class SystemKeyboardAppService extends ChangeNotifier
     if (_isStale(intent)) return false;
     if (!accepted) {
       // Native refused: stay disabled, durably as well.
+      _selectedContactIds = null;
       _optIn = false;
       _nativeConfigured = false;
       _revokeEverything();
@@ -846,6 +875,20 @@ class SystemKeyboardAppService extends ChangeNotifier
     notifyListeners();
   }
 
+  bool get _ordinaryOwnerReady {
+    if (!_gateActive || !_started || !isEnabled || _lockRequested) return false;
+    try {
+      final owner = _ownerState();
+      return owner.lockStateReady &&
+          !owner.needsUnlock &&
+          !owner.passphraseActive &&
+          owner.ordinaryKeyTagReady &&
+          (owner.ordinaryIdentityId?.isNotEmpty ?? false);
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Opening the ordinary app should prepare its runtime while it is visible,
   // rather than making a keyboard bootstrap wait for cold storage and native
   // crypto initialization inside the short mailbox lease. This grants no
@@ -853,24 +896,12 @@ class SystemKeyboardAppService extends ChangeNotifier
   // the live owner, generation and deadline when the keyboard actually asks.
   void _warmAutonomousIfAdmitted() {
     if (_warmAutonomous == null ||
-        !_gateActive ||
-        !_started ||
-        !isEnabled ||
         _backgroundAt != null ||
-        _lockRequested ||
-        _warmedAutonomousGeneration == generation) {
+        _warmedAutonomousGeneration == generation ||
+        !_ordinaryOwnerReady) {
       return;
     }
     try {
-      final owner = _ownerState();
-      if (!owner.lockStateReady ||
-          owner.needsUnlock ||
-          owner.passphraseActive ||
-          !owner.ordinaryKeyTagReady ||
-          owner.ordinaryIdentityId == null ||
-          owner.ordinaryIdentityId!.isEmpty) {
-        return;
-      }
       _warmedAutonomousGeneration = generation;
       _warmAutonomous!();
     } catch (_) {
@@ -885,6 +916,7 @@ class SystemKeyboardAppService extends ChangeNotifier
   /// The flag is cleared only after a real unlock, never by a timeout value.
   void noteAppLockRequested() {
     if (_disposed || !_gateActive) return;
+    _selectedContactIds = null;
     _lockRequested = true;
     _revokeEverything();
     _notify();
@@ -894,6 +926,7 @@ class SystemKeyboardAppService extends ChangeNotifier
   void onAppNeedsUnlockChanged(bool needsUnlock) {
     if (_disposed || !_gateActive) return;
     if (needsUnlock) {
+      _selectedContactIds = null;
       _revokeEverything();
       _notify();
       return;
@@ -955,6 +988,7 @@ class SystemKeyboardAppService extends ChangeNotifier
 
   /// Bumps the generation and revokes core plus native after any owner change.
   void onOwnerStateChanged() {
+    _selectedContactIds = null;
     if (_disposed || !_gateActive) return;
     _revokeEverything();
     _notify();
@@ -1067,11 +1101,20 @@ class SystemKeyboardAppService extends ChangeNotifier
     final String requestId = requestIdRaw! as String;
 
     if (operation == 'delegate') {
-      final identity = ordinaryIdentityId;
       if (_custody == null) {
         return _diagnosticFailure(
             SystemKeyboardChannelStatus.unavailable, 'delegateNoCoordinator');
       }
+      // UIKit and the IME can observe departure before Flutter. A terminal
+      // denial here consumes the native bootstrap. Let the existing bounded
+      // poll retry, without preparing custody or starting a Dart deadline.
+      if (_backgroundAt == null &&
+          _backgroundDeadline == null &&
+          effectiveIdleSeconds != null &&
+          _ordinaryOwnerReady) {
+        return _failure(SystemKeyboardChannelStatus.busy);
+      }
+      final identity = ordinaryIdentityId;
       if (identity == null) {
         return _diagnosticFailure(
             SystemKeyboardChannelStatus.unavailable, 'delegateNoIdentity');
@@ -1082,6 +1125,8 @@ class SystemKeyboardAppService extends ChangeNotifier
         return _diagnosticFailure(
             SystemKeyboardChannelStatus.unavailable, 'delegateAdmissionDenied');
       }
+      final issue = _contactIssue;
+      if (issue != null) return _failure(issue.name);
       final grant = _custody!.takeGrant(editorNonce);
       if (grant != null) {
         _traceAutonomousPreparation('delegateGranted');
@@ -1480,6 +1525,7 @@ class SystemKeyboardAppService extends ChangeNotifier
   // ── internals ─────────────────────────────────────────────────────────────
 
   void _revokeEverything() {
+    _contactIssue = null;
     _autonomousPreparationToken++;
     _autonomousPreparationInFlight = false;
     _custody?.cancel();
@@ -1649,6 +1695,22 @@ final systemKeyboardBackendFactoryProvider =
       SystemKeyboardAppBackend(ref: ownerRef, guard: ownerGuard),
 );
 
+/// A failed FutureProvider retains its error across app switches. Only retry
+/// on a fresh, admitted foreground warm-up. Never replace a live runtime or
+/// start a second open while recovery is still in progress.
+@visibleForTesting
+Future<void> warmSystemKeyboardRuntime(Ref ref) async {
+  final state = ref.read(v3ApplicationSessionRuntimeProvider);
+  if (state.hasError && !state.isLoading) {
+    ref.invalidate(v3ApplicationSessionRuntimeProvider);
+  }
+  try {
+    await ref.read(v3ApplicationSessionRuntimeProvider.future);
+  } catch (_) {
+    _traceAutonomousPreparation('warmRuntimeFailed');
+  }
+}
+
 /// The single app-owner service instance.
 ///
 /// Created once per container; Riverpod keeps a plain [Provider] alive, so the
@@ -1773,21 +1835,35 @@ final systemKeyboardAppServiceProvider = Provider<SystemKeyboardAppService>(
               _traceAutonomousPreparation('closureRuntimeReady');
               final contactRepository = ref.read(identitiesRepositoryProvider);
               _traceAutonomousPreparation('closureContactContextStart');
-              await contactRepository.waitForReadyContext();
+              try {
+                await contactRepository.waitForReadyContext();
+              } catch (_) {
+                throw KeyboardContactIssue.checkStorage;
+              }
               _traceAutonomousPreparation('closureContactContextReady');
               if (!admitted()) {
                 _traceAutonomousPreparation('closureContactsAdmissionDenied');
                 return;
               }
               _traceAutonomousPreparation('closureContactReadStart');
-              final contacts = await contactRepository.watchRemote().first;
+              final contacts = await contactRepository
+                  .watchRemote()
+                  .first
+                  .onError((_, __) => throw KeyboardContactIssue.checkStorage);
               _traceAutonomousPreparation('closureContactReadReady');
               if (!admitted()) {
                 _traceAutonomousPreparation('closureContactsChanged');
                 return;
               }
+              if (contactRepository.contactReadIncomplete) {
+                throw KeyboardContactIssue.checkStorage;
+              }
+              if (contacts.isEmpty) throw KeyboardContactIssue.addContact;
+              final selected = service.selectedContactIds;
               final rows = await prepareKeyboardCustodyContacts(
-                contacts: contacts,
+                contacts: selected == null
+                    ? contacts
+                    : contacts.where((c) => selected.contains(c.identityId)),
                 modeFor: runtime.protocolV3ModeForIdentity,
                 policyFor: runtime.protocolV3EligibilityForIdentity,
                 initializeNormalPolicy: (identity) =>
@@ -1797,10 +1873,8 @@ final systemKeyboardAppServiceProvider = Provider<SystemKeyboardAppService>(
                 ),
                 admitted: admitted,
               );
-              if (rows.isEmpty || !admitted()) {
-                _traceAutonomousPreparation('closureNoUsableContacts');
-                return;
-              }
+              if (!admitted()) return;
+              if (rows.isEmpty) throw KeyboardContactIssue.reviewContacts;
               _traceAutonomousPreparation('closureContactsReady');
               final context = await ref
                   .read(localStorageSecurityProvider)
@@ -1839,11 +1913,7 @@ final systemKeyboardAppServiceProvider = Provider<SystemKeyboardAppService>(
             },
             () => ref.invalidate(v3ApplicationSessionRuntimeProvider),
             warm: () {
-              unawaited(ref
-                  .read(v3ApplicationSessionRuntimeProvider.future)
-                  .then<void>((_) {}, onError: (Object _, StackTrace __) {
-                _traceAutonomousPreparation('warmRuntimeFailed');
-              }));
+              unawaited(warmSystemKeyboardRuntime(ref));
             });
       }
       service.attachBackend(

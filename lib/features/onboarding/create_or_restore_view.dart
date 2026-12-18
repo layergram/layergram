@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../ui/adaptive_dialog.dart';
+import '../../core/crypto/identity_manager.dart';
 import '../../core/crypto/seed_service.dart';
 import '../../core/providers.dart';
 import '../../l10n/app_strings.dart';
@@ -299,16 +300,27 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
     });
     try {
       await ref.read(identityManagerProvider).restoreIdentityFromMnemonic(
-            _mnemonicCtrl.text.trim().toLowerCase(),
+            _mnemonicCtrl.text,
             displayName: name,
             derivationVersion: SeedService.preferredIdentityDerivationVersion,
           );
-      widget.onCompleted(true);
-    } catch (_) {
-      setState(() => _error = AppStrings.t(context, 'recoveryPhraseHint'));
+    } on InvalidRecoveryPhrase catch (error) {
+      if (!mounted) return;
+      setState(() => _error = AppStrings.t(context, 'recoveryPhraseInvalid',
+          namedArgs: {'words': error.wordCount.toString()}));
+      return;
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = AppStrings.t(
+          context,
+          error is IdentityChangeBlocked
+              ? 'recoveryKeyboardBlocked'
+              : 'recoveryRestoreFailed'));
+      return;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+    if (mounted) widget.onCompleted(true);
   }
 
   @override
@@ -405,30 +417,12 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
                   style: Theme.of(context).textTheme.bodyLarge,
                 ),
                 const SizedBox(height: 16),
-                SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  direction: (wide ? bounds.maxWidth * .5 : bounds.maxWidth) <
-                          374 * scale
-                      ? Axis.vertical
-                      : Axis.horizontal,
-                  segments: [
-                    ButtonSegment<bool>(
-                      value: false,
-                      label: Text(t(context, 'onboardingModeCreate')),
-                      icon: const Icon(Icons.person_add),
-                    ),
-                    ButtonSegment<bool>(
-                      value: true,
-                      label: Text(t(context, 'onboardingModeRestore')),
-                      icon: const Icon(Icons.restore),
-                    ),
-                  ],
-                  selected: {_isRestoreMode},
-                  onSelectionChanged: _busy
+                _IdentityModeSelector(
+                  restore: _isRestoreMode,
+                  onChanged: _busy
                       ? null
-                      : (Set<bool> newSelection) {
+                      : (newMode) {
                           setState(() {
-                            final newMode = newSelection.first;
                             if (_isRestoreMode && !newMode) {
                               _savedMnemonic = _mnemonicCtrl.text.trim();
                               _mnemonicCtrl.clear();
@@ -473,6 +467,10 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: _mnemonicCtrl,
+                    enableIMEPersonalizedLearning: false,
+                    onChanged: (_) {
+                      if (_error != null) setState(() => _error = null);
+                    },
                     autocorrect: _mnemonicAutocorrect,
                     enableSuggestions: _mnemonicSuggestions,
                     smartDashesType: _mnemonicSmartDashes,
@@ -556,6 +554,64 @@ class _CreateOrRestoreViewState extends ConsumerState<CreateOrRestoreView> {
                             ])))));
         })),
       ),
+    );
+  }
+}
+
+class _IdentityModeSelector extends StatelessWidget {
+  const _IdentityModeSelector({required this.restore, required this.onChanged});
+
+  final bool restore;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    Widget option(bool value, String label, IconData icon) {
+      final selected = value == restore;
+      return Semantics(
+        key: ValueKey(value ? 'identity.restore' : 'identity.create'),
+        selected: selected,
+        inMutuallyExclusiveGroup: true,
+        child: OutlinedButton(
+          onPressed: onChanged == null ? null : () => onChanged!(value),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 52),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            backgroundColor: selected ? colors.primaryContainer : colors.surface,
+            foregroundColor: selected ? colors.onPrimaryContainer : colors.onSurface,
+            side: BorderSide(
+              color: selected ? colors.primary : colors.outlineVariant,
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 22),
+              const SizedBox(width: 12),
+              Expanded(child: Text(label, textAlign: TextAlign.start)),
+              const SizedBox(width: 8),
+              Icon(
+                selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                color: selected ? colors.primary : colors.outline,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        option(false, AppStrings.t(context, 'onboardingModeCreate'),
+            Icons.person_add_alt_1_outlined),
+        const SizedBox(height: 8),
+        option(true, AppStrings.t(context, 'onboardingModeRestore'), Icons.restore),
+      ],
     );
   }
 }

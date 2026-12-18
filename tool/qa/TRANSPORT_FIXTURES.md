@@ -726,3 +726,34 @@ raw camera frame, or an identifiable photo in the evidence.
    photo/text replies, eventual forward secrecy, and a text follow-up after
    rejection by a client without photo support. Maximum must enforce its pin.
    Remove disposable identities and carriers after retaining sanitized results.
+
+### Automated physical photo relay (subset of the matrix above)
+
+Use disposable QA installs. Install the iOS Transport fixture and both Android
+debug APKs (run `bash tool/qa/android_transport_fixture/build.sh` first without
+arguments and then with `photo_sender`, using separate
+`LAYERGRAM_QA_TRANSPORT_OUTPUT` directories). Set `ANDROID_SERIAL`, `IOS_DEVICE`,
+`LG_IMAGE_TEST_MLKEM` and `LAYERGRAM_SCKA_CANDIDATE_LIBRARY` for the phones and
+the host test libraries. Keep the phones unlocked.
+
+1. Export `PHOTO_RELAY="$(mktemp -d)"` and run
+   `flutter test --no-pub -r expanded tool/qa/photo_relay_test.dart`.
+2. From another shell with the same device variables and absolute PHOTO_RELAY
+   path, run `bash tool/qa/photo_sender/phones.sh` once the ready file appears.
+3. Save the PASS/REJECT lines before disposing of the synthetic files. These
+   indicate carrier recovery, not individual V3 deliveries. The host verifies
+   two V3 deliveries and reopens the original after the double-JPEG reply.
+
+The Android sender shares to Transport by explicit SEND. The iOS fixture uses
+its own temporary pasteboard. Developer tools copy the test files between
+devices via the host. This does not exercise Layergram UI or the iOS share sheet.
+
+### Single external photo round trip
+
+For a separate run, set PHOTO_RELAY_SINGLE=1 and a new empty PHOTO_RELAY
+directory before starting the host test above. Once ready, share only
+in/cover.png to your own saved messages as a standard photo. Return the actual
+downloaded image to out/ as its only file, then create done in PHOTO_RELAY.
+The test checks the sealed envelope, V3 delivery, recovered compact payload,
+replay rejection and continued access to the prior outgoing image. This checks
+one messenger transformation, not the full Android/iOS matrix.

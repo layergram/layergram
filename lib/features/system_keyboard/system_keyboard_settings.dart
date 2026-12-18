@@ -25,6 +25,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../../core/providers.dart';
+import '../../core/crypto/v3/public_identity_v3.dart';
+import 'system_keyboard_contact_approval.dart';
 import '../../utils/app_platform.dart';
 import 'system_keyboard_app_service.dart';
 import 'system_keyboard_idle_policy.dart';
@@ -63,7 +65,18 @@ class SystemKeyboardSettingsTile extends ConsumerWidget {
                       final bool confirmed =
                           await _confirmEnable(context, strings);
                       if (!confirmed) return;
-                      await service.setEnabled(true);
+                      final enabledNow = await service.setEnabled(true);
+                      if (!enabledNow && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(switch (
+                              Localizations.localeOf(context).languageCode) {
+                            'it' => 'Attivazione non riuscita. Riprova.',
+                            'es' =>
+                              'No se pudo activar el teclado. Vuelve a intentarlo.',
+                            _ => 'Could not enable the keyboard. Try again.',
+                          }),
+                        ));
+                      }
                     }
                   : null,
             ),
@@ -210,6 +223,24 @@ class SystemKeyboardSettingsTile extends ConsumerWidget {
                       }
                     : null,
               ),
+            if (enabled && systemKeyboardAutonomousEnabled)
+              ListTile(
+                key: const ValueKey('system-keyboard-contacts'),
+                leading: const Icon(Icons.contacts_outlined),
+                title:
+                    Text(switch (Localizations.localeOf(context).languageCode) {
+                  'it' => 'Contatti tastiera',
+                  'es' => 'Contactos del teclado',
+                  _ => 'Keyboard contacts',
+                }),
+                trailing: Text(
+                    '${service.selectedContactIds?.length ?? '–'}/$keyboardContactLimit'),
+                onTap: interactive
+                    ? () => Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => _KeyboardContacts(service),
+                        ))
+                    : null,
+              ),
             if (enabled)
               ListTile(
                 key: const ValueKey('system-keyboard-open-settings'),
@@ -231,7 +262,8 @@ class SystemKeyboardSettingsTile extends ConsumerWidget {
                   final confirmed = await showDialog<bool>(
                     context: context,
                     builder: (dialogContext) => AlertDialog(
-                      title: const Text('Avvia nuova FS su questo dispositivo?'),
+                      title:
+                          const Text('Avvia nuova FS su questo dispositivo?'),
                       content: const Text(
                           'La vecchia FS di questo dispositivo non potrà proseguire. Identità, contatti e chat restano. Il controllo rifiuta il reset se lo stato è recuperabile.'),
                       actions: [
@@ -353,6 +385,20 @@ class _SystemKeyboardStrings {
       );
     }
     if (!AppPlatform.isIOS) return base;
+    if (code == 'es' && systemKeyboardAutonomousEnabled) {
+      return const _SystemKeyboardStrings(
+        title: 'Teclado del sistema (experimental)',
+        subtitle:
+            'Requiere iOS 26 o posterior. Actívalo aquí y en los ajustes de iOS.',
+        dialogTitle: '¿Activar el teclado experimental?',
+        dialogBody: _autonomousSpanish,
+        confirm: 'Activar',
+        cancel: 'Cancelar',
+        openSettings: 'Abrir ajustes de iOS',
+        openSettingsSubtitle:
+            'Añade $iosKeyboardName en General → Teclado → Teclados y permite el acceso total.',
+      );
+    }
     return _SystemKeyboardStrings(
       title: base.title,
       subtitle: systemKeyboardAutonomousEnabled
@@ -370,10 +416,31 @@ class _SystemKeyboardStrings {
       cancel: base.cancel,
       openSettings: italian ? 'Apri impostazioni di iOS' : 'Open iOS settings',
       openSettingsSubtitle: italian
-          ? 'Aggiungi Layergram in Generali → Tastiera → Tastiere; consenti Accesso completo.'
-          : 'Add Layergram under General → Keyboard → Keyboards; allow Full Access.',
+          ? 'Aggiungi $iosKeyboardName in Generali → Tastiera → Tastiere; consenti Accesso completo.'
+          : 'Add $iosKeyboardName under General → Keyboard → Keyboards; allow Full Access.',
     );
   }
+
+  static const String _autonomousSpanish =
+      'El teclado experimental requiere iOS 26 o posterior. Desbloquea Layergram para usarlo '
+      'en otras apps incluso cuando iOS suspenda Layergram. Cada toque reinicia el tiempo '
+      'de inactividad. El bloqueo inmediato de la app impide usarlo. '
+      'Solo funciona con la identidad ordinaria sin frase de contraseña. En modo Normal '
+      'el primer mensaje puede leerse mientras se configura el secreto directo. '
+      'El modo Máximo conserva sus reglas de sesión. Elige el destinatario. '
+      'Tras descifrar un mensaje, toca el remitente para responder. '
+      'Ocultar o cambiar el teclado, cambiar de campo o bloquear el dispositivo cierra la sesión. '
+      'Para volver a empezar, abre Layergram y desbloquéalo si se te solicita. '
+      'El teclado recibe temporalmente el estado de las sesiones y los datos necesarios '
+      'para recuperarlas, que pueden incluir texto de mensajes anteriores. '
+      'Puede usar temporalmente la clave de identidad para cifrar y descifrar. '
+      'La frase de recuperación y la clave raíz del archivo permanecen en la app. '
+      'El estado se guarda cifrado en disco y vuelve a la app al abrirla. '
+      'El teclado no puede impedir capturas de pantalla y la protección frente al acceso '
+      'por servicios de accesibilidad puede ser menor. El acceso total permite la conexión '
+      'local cifrada. iOS también concede acceso a la red, que el teclado no utiliza. '
+      'Solo texto, sin autodestrucción. Cifrar e insertar coloca el texto cifrado '
+      'en la otra app. Envíalo desde allí.';
 
   static const String _autonomousItalian =
       'La tastiera è sperimentale e richiede iOS 26+. Dopo aver sbloccato Layergram, '
@@ -513,4 +580,126 @@ class _SystemKeyboardStrings {
     openSettingsSubtitle:
         'Scegli la tastiera Layergram nelle impostazioni di sistema Android.',
   );
+}
+
+/// Reads the live, unlocked address book only while the chooser is visible.
+class _KeyboardContacts extends ConsumerStatefulWidget {
+  const _KeyboardContacts(this.service);
+  final SystemKeyboardAppService service;
+
+  @override
+  ConsumerState<_KeyboardContacts> createState() => _KeyboardContactsState();
+}
+
+class _KeyboardContactsState extends ConsumerState<_KeyboardContacts> {
+  late final int generation = widget.service.generation;
+  late final selected = {...?widget.service.selectedContactIds};
+  late final contacts = ref.read(identitiesRepositoryProvider).watchRemote();
+
+  @override
+  Widget build(BuildContext context) {
+    final language = Localizations.localeOf(context).languageCode;
+    String label(String it, String es, String en) => language == 'it'
+        ? it
+        : language == 'es'
+            ? es
+            : en;
+    final service = widget.service;
+    final locked = ref.watch(appNeedsUnlockProvider);
+    return ListenableBuilder(
+      listenable: service,
+      builder: (context, _) {
+        if (generation != service.generation || !service.isEnabled || locked) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: Center(
+                child: Text(label(
+                    'Sessione cambiata. Riapri Contatti tastiera.',
+                    'La sesión ha cambiado. Vuelve a abrir Contactos del teclado.',
+                    'Session changed. Reopen Keyboard contacts.'))),
+          );
+        }
+        return Scaffold(
+          appBar: AppBar(
+              title: Text(label('Contatti tastiera', 'Contactos del teclado',
+                  'Keyboard contacts'))),
+          body: StreamBuilder(
+            stream: contacts,
+            builder: (context, snapshot) {
+              if (snapshot.hasError ||
+                  ref
+                      .read(identitiesRepositoryProvider)
+                      .contactReadIncomplete) {
+                return Center(
+                    child: Text(label('Errore di lettura dei contatti',
+                        'Error al leer contactos', 'Unable to read contacts')));
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final rows = snapshot.requireData
+                  .where((c) =>
+                      c.protocolVersion ==
+                      V3PublicIdentityCodec.protocolVersion)
+                  .toList();
+              final active =
+                  selected.intersection(rows.map((c) => c.identityId).toSet());
+              void save(Set<String>? ids) {
+                if (service.selectKeyboardContacts(generation, ids)) {
+                  Navigator.pop(context);
+                }
+              }
+
+              return SafeArea(
+                  child: Column(children: [
+                Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(label(
+                        'Scegli fino a 64 contatti V3. Il filtro si azzera al blocco o al cambio di identità. Conferma sempre il destinatario nella tastiera.',
+                        'Elige hasta 64 contactos V3. El filtro se borra al bloquear o cambiar de identidad. Confirma siempre el destinatario en el teclado.',
+                        'Choose up to 64 V3 contacts. Locking or switching identity clears this filter. Always confirm the recipient in the keyboard.'))),
+                if (rows.isEmpty)
+                  Text(label(
+                      'Aggiungi un contatto V3 in Layergram',
+                      'Añade un contacto V3 en Layergram',
+                      'Add a V3 contact in Layergram')),
+                Expanded(
+                    child: ListView.builder(
+                        itemCount: rows.length,
+                        itemBuilder: (_, index) {
+                          final row = rows[index];
+                          final checked = active.contains(row.identityId);
+                          return CheckboxListTile(
+                            value: checked,
+                            title: Text(row.displayName),
+                            subtitle: Text(row.fingerprint),
+                            onChanged: !checked &&
+                                    active.length >= keyboardContactLimit
+                                ? null
+                                : (value) => setState(() {
+                                      if (value == true) {
+                                        selected.add(row.identityId);
+                                      } else {
+                                        selected.remove(row.identityId);
+                                      }
+                                    }),
+                          );
+                        })),
+                Wrap(children: [
+                  TextButton(
+                      onPressed: () => save(null),
+                      child: Text(label(
+                          'Rimuovi filtro', 'Quitar filtro', 'Clear filter'))),
+                  FilledButton(
+                      onPressed: active.isEmpty ? null : () => save(active),
+                      child: Text(
+                          "${label('Applica', 'Aplicar', 'Apply')} (${active.length}/$keyboardContactLimit)")),
+                ]),
+              ]));
+            },
+          ),
+        );
+      },
+    );
+  }
 }
