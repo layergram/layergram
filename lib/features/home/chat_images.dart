@@ -146,6 +146,7 @@ extension _ChatImages on ChatViewState {
         _PhotoTransport transport
       })?> _chooseQuality(ImagePlan plan, String recipient, bool active) {
     var quality = _ImageQuality.automatic;
+    var advanced = false;
     var rectify = false;
     final reduced = plan.reduced;
     final kind = switch (plan.kind) {
@@ -185,24 +186,31 @@ extension _ChatImages on ChatViewState {
                         onTap: () => _inspectImage(bytes),
                         child: _PhotoPreview(bytes: bytes)),
                 content: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text('$kind · ${plan.width} × ${plan.height}'),
-                  DropdownButton<_ImageQuality>(
-                      isExpanded: true,
-                      value: quality,
-                      items: [
-                        DropdownMenuItem(
-                            value: _ImageQuality.automatic,
-                            child: Text(PhotoLabel.automatic.of(context))),
-                        DropdownMenuItem(
-                            value: _ImageQuality.original,
-                            child: Text(PhotoLabel.full.of(context))),
-                        DropdownMenuItem(
-                            value: _ImageQuality.compact,
-                            child: Text(PhotoLabel.reduced.of(context))),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) update(() => quality = v);
-                      }),
+                  if (!advanced)
+                    TextButton.icon(
+                        icon: const Icon(Icons.tune),
+                        onPressed: () => update(() => advanced = true),
+                        label: Text(PhotoLabel.options.of(context)))
+                  else ...[
+                    Text('$kind · ${plan.width} × ${plan.height}'),
+                    DropdownButton<_ImageQuality>(
+                        isExpanded: true,
+                        value: quality,
+                        items: [
+                          DropdownMenuItem(
+                              value: _ImageQuality.automatic,
+                              child: Text(PhotoLabel.automatic.of(context))),
+                          DropdownMenuItem(
+                              value: _ImageQuality.original,
+                              child: Text(PhotoLabel.full.of(context))),
+                          DropdownMenuItem(
+                              value: _ImageQuality.compact,
+                              child: Text(PhotoLabel.reduced.of(context))),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) update(() => quality = v);
+                        }),
+                  ],
                   if (full && plan.corrected != null)
                     CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
@@ -219,10 +227,12 @@ extension _ChatImages on ChatViewState {
                         : PhotoLabel.checkReduced.of(context)),
                   ] else
                     Text(PhotoLabel.tooLarge.of(context)),
-                  const SizedBox(height: 10),
-                  Text(active
-                      ? PhotoLabel.ratchet.of(context)
-                      : PhotoLabel.bootstrap.of(context)),
+                  if (advanced) ...[
+                    const SizedBox(height: 10),
+                    Text(active
+                        ? PhotoLabel.ratchet.of(context)
+                        : PhotoLabel.bootstrap.of(context)),
+                  ],
                 ]),
                 actions: [
                   TextButton(
@@ -422,11 +432,11 @@ extension _ChatImages on ChatViewState {
                     SimpleDialogOption(
                         onPressed: () =>
                             Navigator.pop(ctx, _PhotoTransport.cover),
-                        child: Text(PhotoLabel.cover.of(context))),
+                        child: Text(PhotoLabel.chooseCover.of(context))),
                     SimpleDialogOption(
                         onPressed: () =>
                             Navigator.pop(ctx, _PhotoTransport.colors),
-                        child: Text(PhotoLabel.grid.of(context))),
+                        child: Text(PhotoLabel.exportGrid.of(context))),
                   ],
                 ));
         if (transport == null || !mounted || !current()) return;
@@ -442,7 +452,9 @@ extension _ChatImages on ChatViewState {
             await compute(ImageAnalysis.validateSecret, inspect);
             if (!mounted || !current()) return;
           }
-          cover = await _chooseCover(current, fullLength: body?.length);
+          automaticCover = !fullRetry;
+          cover = await _chooseCover(current,
+              automatic: automaticCover, fullLength: body?.length);
           if (cover == null || !current()) return;
         }
       } else {

@@ -22,7 +22,7 @@ void main() {
       expect(find.text('JPEG test'), findsNothing);
       expect(
           find.textContaining(
-              original ? 'Full resolution' : 'without compression'),
+              original ? 'Full resolution' : 'survives compression'),
           findsOneWidget);
       await tester.ensureVisible(find.text('Lake'));
       await tester.tap(find.text('Lake'));
@@ -31,6 +31,26 @@ void main() {
       expect(result?.mode, original ? CoverMode.exact : CoverMode.jpeg);
     });
   }
+
+  testWidgets('automatic replacement never inherits a file-only mode',
+      (tester) async {
+    ({CoverSource source, CoverMode mode})? result;
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (ctx) => TextButton(
+                onPressed: () async {
+                  result = await showCoverPicker(ctx,
+                      replacing: CoverMode.exact, automatic: true);
+                },
+                child: const Text('choose')))));
+    await tester.tap(find.text('choose'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SegmentedButton<CoverMode>), findsNothing);
+    await tester.ensureVisible(find.text('Waves'));
+    await tester.tap(find.text('Waves'));
+    await tester.pumpAndSettle();
+    expect(result, (source: CoverSource.waves, mode: CoverMode.jpeg));
+  });
 
   for (final size in [
     const Size(360, 640),
@@ -177,7 +197,7 @@ void main() {
         }
       }
       expect(visible, isNot(same(original)));
-      expect(find.textContaining('JPEG quality 75'), findsOneWidget);
+      expect(find.textContaining('Compression test passed'), findsOneWidget);
       final action = find.text(grid ? 'Share as a grid instead' : 'Share');
       await tester.ensureVisible(action);
       await tester.tap(action);

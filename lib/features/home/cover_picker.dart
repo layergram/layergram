@@ -19,7 +19,11 @@ Future<({CoverSource source, CoverMode mode})?> showCoverPicker(
   bool original = false,
   bool automatic = false,
 }) async {
-  var mode = original ? CoverMode.exact : replacing ?? CoverMode.jpeg;
+  var mode = original
+      ? CoverMode.exact
+      : automatic
+          ? CoverMode.jpeg
+          : replacing ?? CoverMode.jpeg;
   final source = await (scope ?? PrivateImageScope()).show<CoverSource>(
     context: context,
     builder: (ctx) => StatefulBuilder(

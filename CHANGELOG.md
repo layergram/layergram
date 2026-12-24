@@ -6,6 +6,13 @@ The format is inspired by Keep a Changelog and reflects the public GitHub Releas
 
 ## [Unreleased]
 
+## [2.1.3+38] - 2026-12-24
+
+### Changed
+- Choose whether to use a cover when sharing an encrypted photo. Automatic
+  mode handles compact delivery, including retries and replacement covers.
+  Manual quality settings are available under Advanced options.
+
 ## [2.1.2+37] - 2026-12-24
 
 ### Changed
