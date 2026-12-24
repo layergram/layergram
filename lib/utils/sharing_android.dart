@@ -88,8 +88,7 @@ const List<AndroidShareApp> _kCommonShareApps = [
 ];
 
 /// A dialog that shows a list of apps to share to on Android.
-/// This replaces the system share sheet to allow us to intercept
-/// WhatsApp sharing and show a warning instead.
+/// WhatsApp has a dedicated draft flow with a manual fallback.
 class AndroidAppSelectorDialog extends StatefulWidget {
   final String text;
 

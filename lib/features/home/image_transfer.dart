@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +18,49 @@ import 'private_photo.dart';
 class ImageTransfer {
   static const channel = MethodChannel('layergram/images');
   static bool get supported => !AppPlatform.isWeb;
+
+  // Some progressive JPEGs exported by WhatsApp produce different luma
+  // coefficients in the Dart decoder. Retry just LGI2-J with Flutter's codec.
+  static Future<ImagePacket> readCarrier(Uint8List bytes) async {
+    try {
+      return await compute(FullImage.read, bytes);
+    } on FormatException {
+      if (bytes.length < 8 ||
+          bytes.length > ImageCarrier.maxFile ||
+          bytes[0] != 0xff ||
+          bytes[1] != 0xd8) {
+        rethrow;
+      }
+    }
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    Uint8List? pixels;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      if (descriptor.width != PhotoCover.side ||
+          descriptor.height != PhotoCover.side) {
+        throw const FormatException();
+      }
+      codec = await descriptor.instantiateCodec();
+      if (codec.frameCount != 1) throw const FormatException();
+      image = (await codec.getNextFrame()).image;
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null) throw const FormatException();
+      pixels = Uint8List.sublistView(data);
+      return (
+        sealed: await compute(ImageCarrier.readCoverRgba, pixels),
+        body: null
+      );
+    } finally {
+      pixels?.fillRange(0, pixels.length, 0);
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
+    }
+  }
 
   static Future<void> copy(Uint8List png) async {
     if (png.isEmpty ||
@@ -107,7 +152,7 @@ class ImageTransfer {
       }
       late final ImagePacket carrier;
       try {
-        carrier = await compute(FullImage.read, bytes);
+        carrier = await readCarrier(bytes);
       } on FormatException {
         // Only a failed carrier read indicates a potentially damaged PNG.
         notice(PhotoLabel.unreadable);
