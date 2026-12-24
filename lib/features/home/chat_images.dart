@@ -470,7 +470,7 @@ extension _ChatImages on ChatViewState {
         if (action == _ImageAction.receive) {
           late final ImagePacket carrier;
           try {
-            carrier = await compute(FullImage.read, bytes);
+            carrier = await ImageTransfer.readCarrier(bytes);
           } on FormatException {
             if (mounted && current()) {
               _showComposerFailureSnackbar(PhotoLabel.unreadable.of(context));

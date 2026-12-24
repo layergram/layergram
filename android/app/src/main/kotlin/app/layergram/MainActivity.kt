@@ -2,6 +2,7 @@ package app.layergram
 
 import android.os.Bundle
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -40,6 +41,33 @@ class MainActivity : FlutterActivity() {
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+    // Keep the destination explicit even if the package disappears after selection.
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "layergram/whatsapp")
+      .setMethodCallHandler { call, result ->
+        val intent = when (call.method) {
+          "open" -> Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send"))
+          "view" -> {
+            val text = call.arguments as? String
+            if (text.isNullOrEmpty() || text.codePointCount(0, text.length) > 8000) {
+              result.success(false)
+              return@setMethodCallHandler
+            }
+            val uri = Uri.Builder().scheme("whatsapp").authority("send")
+              .appendQueryParameter("text", text).build()
+            Intent(Intent.ACTION_VIEW, uri)
+          }
+          else -> {
+            result.notImplemented()
+            return@setMethodCallHandler
+          }
+        }
+        try {
+          startActivity(intent.setPackage("com.whatsapp"))
+          result.success(true)
+        } catch (_: RuntimeException) {
+          result.success(false)
+        }
+      }
     images.attach(flutterEngine.dartExecutor.binaryMessenger)
     photoCamera.attach(flutterEngine.dartExecutor.binaryMessenger)
     KeyboardAutonomousHost.initialize(applicationContext)

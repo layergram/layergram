@@ -62,6 +62,26 @@ abstract final class ImageCarrier {
         level: 2);
   }
 
+  /// Retry a photographic cover decoded by the platform JPEG codec.
+  static String readCoverRgba(Uint8List rgba) {
+    const side = PhotoCover.side;
+    if (rgba.length != side * side * 4) throw const FormatException();
+    final frame = img.Image.fromBytes(
+      width: side,
+      height: side,
+      bytes: rgba.buffer,
+      bytesOffset: rgba.offsetInBytes,
+      order: img.ChannelOrder.rgba,
+    );
+    final rgb = frame.convert(numChannels: 3);
+    try {
+      return _unpack(PhotoCover._frequencies(rgb), PhotoCover._jpegMagic);
+    } finally {
+      ImagePayload.wipeRaster(rgb);
+      ImagePayload.wipeRaster(frame);
+    }
+  }
+
   static String read(Uint8List file) {
     final image = decodeStill(file, carrier: true);
     if (image.width == PhotoCover.side) {

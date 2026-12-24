@@ -74,15 +74,38 @@ bool isWhatsAppShareActivityType(String rawActivityType) {
   return normalized.isNotEmpty && normalized.contains('whatsapp');
 }
 
-/// Shares text externally.
-///
-/// When [forceStegoCover] is explicitly set to true, or when the text
-/// contains steganographic zero-width characters, on Android a custom app
-/// selector is shown that blocks direct WhatsApp sharing to prevent
-/// message truncation.
-///
-/// For deeplinks or plain text without steganography, the standard Android
-/// share sheet is used directly.
+@visibleForTesting
+bool useAndroidSelector(String text, {required bool forceStegoCover}) {
+  if (text.startsWith('layergram://m/') ||
+      text.startsWith('m3.') ||
+      text.startsWith('b3.')) {
+    return true;
+  }
+  return !text.startsWith('layergram://') &&
+      (forceStegoCover || _containsSteganography(text));
+}
+
+// SEND truncated invisible text on Android. VIEW leaves a draft for review.
+@visibleForTesting
+Future<bool> openWhatsAppDraft(String text) async {
+  // The Android deep link truncated at 8,000 Unicode code points in
+  // self-chat tests. This is separate from the portable v3 frame limit.
+  if (text.isEmpty || text.runes.take(8001).length > 8000) return false;
+  return _launchWhatsApp(text);
+}
+
+Future<bool> _launchWhatsApp(String? text) async {
+  try {
+    return await const MethodChannel('layergram/whatsapp')
+            .invokeMethod<bool>(text == null ? 'open' : 'view', text) ??
+        false;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
+    return false;
+  }
+}
+
 Future<ShareResult> shareTextExternally(
   BuildContext context,
   String text, {
@@ -91,30 +114,22 @@ Future<ShareResult> shareTextExternally(
   final container = ProviderScope.containerOf(context);
   container.read(isSharingProvider.notifier).state = true;
 
-  // Auto-detect if text contains steganography
-  final hasSteganography = _containsSteganography(text);
-  // Deeplinks should always use standard share even if they contain zero-width chars
-  // (they shouldn't, but if there's a bug we don't want to block link sharing)
-  final isDeeplink = text.startsWith('layergram://');
-  final shouldUseCustomSelector =
-      !isDeeplink && (forceStegoCover || hasSteganography);
-
-  // On Android, use custom share flow only for steganographic messages.
-  // For deeplinks, use the standard share sheet.
-  if (AppPlatform.isAndroid && context.mounted && shouldUseCustomSelector) {
-    final result = await _shareTextAndroid(context, text);
+  final ShareResult result;
+  try {
+    if (AppPlatform.isAndroid &&
+        context.mounted &&
+        useAndroidSelector(text, forceStegoCover: forceStegoCover)) {
+      return await _shareTextAndroid(context, text);
+    }
+    result = await SharePlus.instance.share(
+      ShareParams(
+        text: text,
+        sharePositionOrigin: sharePositionOriginForContext(context),
+      ),
+    );
+  } finally {
     container.read(isSharingProvider.notifier).state = false;
-    return result;
   }
-
-  final result = await SharePlus.instance.share(
-    ShareParams(
-      text: text,
-      sharePositionOrigin: sharePositionOriginForContext(context),
-    ),
-  );
-
-  container.read(isSharingProvider.notifier).state = false;
 
   if (AppPlatform.isIOS &&
       result.status == ShareResultStatus.success &&
@@ -135,29 +150,24 @@ Future<ShareResult> shareTextExternally(
 }
 
 Future<ShareResult> _shareTextAndroid(BuildContext context, String text) async {
-  // Copy text to clipboard in case user wants to paste it
-  await Clipboard.setData(ClipboardData(text: text));
-  if (!context.mounted) {
-    return const ShareResult('', ShareResultStatus.unavailable);
-  }
-
   // Show app selector dialog
   final selectedApp = await showDialog<AndroidShareApp>(
     context: context,
     builder: (context) => AndroidAppSelectorDialog(text: text),
   );
 
-  if (selectedApp == null) {
+  if (selectedApp == null || !context.mounted) {
     // User cancelled
     return const ShareResult('', ShareResultStatus.dismissed);
   }
 
   if (selectedApp.isWhatsApp) {
-    // For WhatsApp, show warning dialog instead of sharing directly
-    if (context.mounted) {
-      await _showWhatsAppAndroidDialog(context);
-    }
-    return const ShareResult('whatsapp', ShareResultStatus.success);
+    return shareToWhatsAppAndroid(context, text);
+  }
+
+  if (selectedApp.packageName == 'clipboard') {
+    await Clipboard.setData(ClipboardData(text: text));
+    return const ShareResult('clipboard', ShareResultStatus.success);
   }
 
   if (selectedApp.isStandardShare) {
@@ -171,6 +181,17 @@ Future<ShareResult> _shareTextAndroid(BuildContext context, String text) async {
 
   // For other apps, share directly
   return selectedApp.share(text);
+}
+
+@visibleForTesting
+Future<ShareResult> shareToWhatsAppAndroid(
+    BuildContext context, String text) async {
+  if (await openWhatsAppDraft(text)) {
+    return const ShareResult('whatsapp', ShareResultStatus.success);
+  }
+  await Clipboard.setData(ClipboardData(text: text));
+  if (context.mounted) await _showWhatsAppAndroidDialog(context);
+  return const ShareResult('clipboard', ShareResultStatus.success);
 }
 
 Future<void> _showWhatsAppAndroidDialog(BuildContext context) async {
@@ -200,12 +221,6 @@ Future<void> _showWhatsAppAndroidDialog(BuildContext context) async {
   );
 
   if (openWhatsApp == true) {
-    final whatsappUri = Uri.parse('whatsapp://send');
-    if (await canLaunchUrl(whatsappUri)) {
-      await launchUrl(
-        whatsappUri,
-        mode: LaunchMode.externalApplication,
-      );
-    }
+    await _launchWhatsApp(null);
   }
 }

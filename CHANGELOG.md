@@ -6,6 +6,16 @@ The format is inspired by Keep a Changelog and reflects the public GitHub Releas
 
 ## [Unreleased]
 
+## [2.1.2+37] - 2026-12-24
+
+### Changed
+- Open encrypted Android messages in a WhatsApp draft for review. Above
+  8,000 Unicode code points, copy the complete text and offer to open
+  WhatsApp for manual paste. Existing message creation limits still apply.
+- Recover JPEG-resistant photographic covers from progressive JPEGs
+  using a second decoder when the original read fails. Exact covers and
+  full-resolution images still require lossless document transfer.
+
 ## [2.1.0+35] - 2026-12-14
 
 ### Added
