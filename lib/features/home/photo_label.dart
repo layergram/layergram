@@ -57,6 +57,12 @@ enum PhotoLabel {
     es: 'Contenido mixto',
     ru: 'Смешанное содержимое',
   ),
+  options(
+    en: 'Advanced options',
+    it: 'Opzioni avanzate',
+    es: 'Opciones avanzadas',
+    ru: 'Дополнительные настройки',
+  ),
   automatic(
     en: 'Auto · Chat apps',
     it: 'Auto · App di chat',
@@ -94,10 +100,10 @@ enum PhotoLabel {
     ru: 'Отправьте исходный PNG как файл. После повторного сжатия восстановить изображение может быть невозможно.',
   ),
   checkReduced(
-    en: 'Reduced copy. Check fine details. For Telegram and WhatsApp, choose the grid if sending as a photo. Send covers as documents.',
-    it: 'Copia ridotta. Verifica i dettagli. Su Telegram e WhatsApp scegli la griglia se invii come foto. Invia le coperture come documenti.',
-    es: 'Copia reducida. Revisa los detalles. En Telegram y WhatsApp usa la cuadrícula para enviar como foto. Envía las portadas como documentos.',
-    ru: 'Уменьшенная копия. Проверьте детали. В Telegram и WhatsApp для отправки как фото выберите сетку. Обложки отправляйте документом.',
+    en: 'Check the details in the smaller copy. Without a cover, the recipient sees a color grid.',
+    it: 'Controlla i dettagli della copia ridotta. Senza copertura, il destinatario vedrà una griglia colorata.',
+    es: 'Revisa los detalles de la copia reducida. Sin portada, el destinatario verá una cuadrícula de colores.',
+    ru: 'Проверьте детали уменьшенной копии. Без обложки получатель увидит цветную сетку.',
   ),
   tooLarge(
     en: 'The metadata-free image exceeds 4 MiB. Select a smaller file or check the reduced copy manually.',
@@ -124,16 +130,16 @@ enum PhotoLabel {
     ru: 'Поделиться сеткой',
   ),
   exportGrid(
-    en: 'Export color grid',
-    it: 'Esporta griglia a colori',
-    es: 'Exportar cuadrícula de colores',
-    ru: 'Экспортировать цветную сетку',
+    en: 'Without cover',
+    it: 'Senza copertura',
+    es: 'Sin portada',
+    ru: 'Без обложки',
   ),
   chooseCover(
-    en: 'Choose cover',
-    it: 'Scegli copertura',
-    es: 'Elegir portada',
-    ru: 'Выбрать обложку',
+    en: 'With cover',
+    it: 'Con copertura',
+    es: 'Con portada',
+    ru: 'С обложкой',
   ),
   menu(
     en: 'Encrypted images',
@@ -269,10 +275,10 @@ enum PhotoLabel {
     ru: 'Полное разрешение. Отправьте исходный PNG как файл без изменения размера. Обложка сохранится целиком.',
   ),
   compression(
-    en: 'If the app resizes the cover, the photo may be lost. Send as a file or document without compression.',
-    it: 'Se l’app ridimensiona la copertura, la foto può diventare illeggibile. Invia come file o documento senza compressione.',
-    es: 'Si la app cambia el tamaño de la portada, la foto puede quedar ilegible. Envía como archivo o documento sin comprimir.',
-    ru: 'Изменение размера обложки может повредить фото. Отправьте файлом или документом без сжатия.',
+    en: 'Layergram checks that the hidden image survives compression before sharing.',
+    it: 'Prima di condividere, Layergram verifica che la foto nascosta resista alla compressione.',
+    es: 'Antes de compartir, Layergram comprueba que la foto oculta resista la compresión.',
+    ru: 'Перед отправкой Layergram проверит, сохранится ли скрытое фото после сжатия.',
   ),
   cropPreview(
     en: 'Choosing a cover prepares the message in chat. You will see the square crop before sharing.',
@@ -338,10 +344,10 @@ enum PhotoLabel {
     ru: 'PNG проверен. Отправьте исходный файл.',
   ),
   verifiedJpeg(
-    en: 'PNG and JPEG quality 75 verified locally. Attach the original PNG to avoid resizing.',
-    it: 'PNG e JPEG al 75% verificati in locale. Per evitare ridimensionamenti, allega il PNG originale.',
-    es: 'PNG y JPEG con calidad del 75 % verificados en el dispositivo. Adjunta el PNG original para evitar cambios de tamaño.',
-    ru: 'PNG и JPEG с качеством 75 % проверены на устройстве. Прикрепите исходный PNG, чтобы сохранить размер.',
+    en: 'Compression test passed. Share the photo without cropping or resizing it.',
+    it: 'Test di compressione superato. Condividi la foto senza ritagliarla o ridimensionarla.',
+    es: 'Prueba de compresión superada. Comparte la foto sin recortarla ni cambiar su tamaño.',
+    ru: 'Проверка сжатия пройдена. Отправьте фото без обрезки и изменения размера.',
   ),
   alreadyInChat(
     en: 'The encrypted photo is already in chat. You can change the cover without retaking it.',
