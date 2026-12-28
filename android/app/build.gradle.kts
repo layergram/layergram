@@ -50,7 +50,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.5.3")
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("com.google.android.play:feature-delivery:2.1.0")
-    implementation("com.google.android.play:core-common:2.0.3")
+    implementation("com.google.android.play:core-common:2.0.4")
     testImplementation("junit:junit:4.12")
     androidTestImplementation("androidx.test:rules:1.2.0")
     androidTestImplementation("androidx.test:runner:1.2.0")
